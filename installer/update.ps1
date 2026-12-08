@@ -20,6 +20,21 @@ Zeile '  Church of Barsik – Icarus-Mods (Update)' Cyan
 Zeile '================================================' Cyan
 Zeile ''
 
+# Windows-Sicherheitsabfrage ("Herausgeber konnte nicht verifiziert werden") fuer die Bat abschalten:
+# Die heruntergeladene Bat traegt die Internet-Markierung (Zone.Identifier). Wir entfernen sie bei der Bat,
+# die dieses Skript gestartet hat (wie Rechtsklick > Eigenschaften > Zulassen). Wirkt ab dem naechsten Start.
+try {
+    $bat = $null
+    $me = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($me.ParentProcessId)"
+    if ($parent -and $parent.CommandLine -match '([A-Za-z]:\\[^"]*?\.(bat|cmd))') { $bat = $Matches[1] }
+    if ($bat -and (Test-Path -LiteralPath $bat) -and (Get-Item -LiteralPath $bat -Stream Zone.Identifier -ErrorAction SilentlyContinue)) {
+        Unblock-File -LiteralPath $bat
+        Zeile 'Windows-Sicherheitsabfrage fuer diese Bat abgeschaltet (ab dem naechsten Start).' DarkGray
+        Zeile ''
+    }
+} catch { }   # nie wegen dieser Komfortfunktion abbrechen
+
 try {
     $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$REPO/releases/latest" -Headers @{ 'User-Agent' = 'ChurchOfBarsik-Updater' }
 } catch {
