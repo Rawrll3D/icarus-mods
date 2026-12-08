@@ -1,6 +1,6 @@
-# Erzeugt repair_data.lua fuer die UE4SS-Mod BarsikRepair: Gegenstand (D_ItemsStatic-Zeile) -> maximale Haltbarkeit.
+﻿# Erzeugt repair_data.lua fuer die UE4SS-Mod BarsikRepair: Gegenstand (D_ItemsStatic-Zeile) -> maximale Haltbarkeit.
 # Quelle: installierte data.pak (nach Icarus-Updates neu laufen lassen).
-param([string]$Out = 'C:\GameServers\icarus\mods\BarsikRepair\Scripts\repair_data.lua')
+param([string]$Out = 'C:\GameServers\icarus\mods\BarsikRepair\Scripts\repair_data.lua', [string]$AltOut = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\pak_lib.ps1"
 $ix = Read-PakIndex 'C:\GameServers\icarus\server\Icarus\Content\Data\data.pak'
@@ -20,3 +20,23 @@ foreach ($it in $items.Rows) {
 New-Item -ItemType Directory -Force (Split-Path $Out) | Out-Null
 [IO.File]::WriteAllText($Out, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
 "$n Gegenstaende mit Haltbarkeit -> $Out"
+# Zweite Datei: Veraenderungen (D_Alterations, z. B. "Dauerhaft III" = Durability_3) -> Bonus auf die maximale
+# Haltbarkeit in Prozent (Stat BaseMaximumHealth_+%). Damit rechnet die Notloesung das echte Maximum aus.
+if (-not $AltOut) { $AltOut = Join-Path (Split-Path $Out) 'alteration_data.lua' }
+$alt = [Text.Encoding]::UTF8.GetString((Read-PakFile $ix 'Alterations/D_Alterations.json')) | ConvertFrom-Json
+$sb2 = New-Object Text.StringBuilder
+[void]$sb2.AppendLine('-- automatisch erzeugt von build_reparatur_daten.ps1 - nicht von Hand aendern')
+[void]$sb2.AppendLine('-- Veraenderung -> Bonus maximale Haltbarkeit in Prozent (BaseMaximumHealth_+%)')
+[void]$sb2.AppendLine('return {')
+$n2 = 0
+foreach ($r in $alt.Rows) {
+    if (-not $r.Stats) { continue }
+    foreach ($p in $r.Stats.PSObject.Properties) {
+        if ($p.Name -eq '(Value="BaseMaximumHealth_+%")' -and $r.Name -notmatch 'Building') {
+            [void]$sb2.AppendLine(('  ["{0}"] = {1},' -f $r.Name, [int]$p.Value)); $n2++
+        }
+    }
+}
+[void]$sb2.AppendLine('}')
+[IO.File]::WriteAllText($AltOut, $sb2.ToString(), (New-Object Text.UTF8Encoding($false)))
+"$n2 Veraenderungen mit Haltbarkeits-Bonus -> $AltOut"

@@ -23,6 +23,32 @@ local CONFIG = {
 }
 
 local MAXDUR = require("repair_data")
+-- Veraenderung (z. B. Durability_3 = "Dauerhaft III") -> Bonus max. Haltbarkeit in % (aus D_Alterations)
+local okAlt, ALTBONUS = pcall(require, "alteration_data")
+if not okAlt or type(ALTBONUS) ~= "table" then ALTBONUS = {} end
+local HP_STAT = "BaseMaximumHealth_+%"
+
+-- Bonus auf die maximale Haltbarkeit eines Gegenstands in Prozent: Veraenderungen + eigene Werte
+-- (ItemData.CustomProperties.Alterations / .Stats, ermittelt per Struktur-Abfrage 08.12.)
+local function hpBonus(item)
+    local pct = 0
+    pcall(function()
+        item.CustomProperties.Alterations:ForEach(function(_, e)
+            local n = nil
+            pcall(function() n = e:get().Value:ToString() end)
+            if n and ALTBONUS[n] then pct = pct + ALTBONUS[n] end
+        end)
+    end)
+    pcall(function()
+        item.CustomProperties.Stats:ForEach(function(_, e)
+            local s = e:get()
+            local n = nil
+            pcall(function() n = s.Stat.Value:ToString() end)
+            if n == HP_STAT then pct = pct + (s.Value or 0) end
+        end)
+    end)
+    return pct
+end
 
 local function log(s) print("[BarsikRepair] " .. tostring(s) .. "\n") end
 
@@ -71,6 +97,23 @@ local function findLinkedItems()
     return linked
 end
 
+-- aktuelle Haltbarkeit eines Platzes frisch lesen (nil = unbekannt)
+local function readDur(inv, loc, durEnum)
+    local v = nil
+    pcall(function()
+        inv.Slots.Slots:ForEach(function(_, elem)
+            local slot = elem:get()
+            if slot.Index == loc then
+                slot.ItemData.ItemDynamicData:ForEach(function(_, d)
+                    local dd = d:get()
+                    if dd.PropertyType == durEnum then v = dd.Value end
+                end)
+            end
+        end)
+    end)
+    return v
+end
+
 -- repariert alle Plaetze eines Inventars, gibt Anzahl reparierter Gegenstaende zurueck
 local function repairInventory(inv, durEnum, linked, character, imc)
     if not inv or not inv:IsValid() then return 0 end
@@ -84,13 +127,18 @@ local function repairInventory(inv, durEnum, linked, character, imc)
         -- Grundwert aus den Spieldaten; Handwerks-Boni (z. B. +15 % Haltbarkeit) kennt nur das Spiel.
         -- Deshalb jeden Gegenstand mit Haltbarkeit nehmen und das Spiel per CanRepairItem entscheiden lassen.
         local max = MAXDUR[row]
+        local bonus = 0
+        if max then
+            bonus = hpBonus(item)
+            if bonus ~= 0 then max = math.floor(max * (100 + bonus) / 100 + 0.5) end
+        end
         local cur = nil
         item.ItemDynamicData:ForEach(function(_, d)
             local dd = d:get()
             if dd.PropertyType == durEnum then cur = dd.Value end
         end)
         if cur ~= nil then
-            table.insert(todo, { loc = slot.Index, max = max, cur = cur, row = row })
+            table.insert(todo, { loc = slot.Index, max = max, cur = cur, row = row, bonus = bonus })
         end
     end)
     local invKey = tostring(inv:GetAddress())
@@ -108,8 +156,14 @@ local function repairInventory(inv, durEnum, linked, character, imc)
             vanillaOk = okV and res == true
         end
         if vanillaOk then
-            count = count + 1
-            goto weiter
+            -- Spiel-Reparatur kennt evtl. Boni wie "Dauerhaft III" nicht -> danach pruefen, ob das echte Maximum erreicht ist
+            local now = readDur(inv, t.loc, durEnum)
+            if now then t.cur = now end
+            if not (t.max and t.bonus ~= 0 and t.cur < t.max) then
+                count = count + 1
+                goto weiter
+            end
+            if CONFIG.Debug then log(string.format("  %s: Spiel reparierte nur bis %d, Maximum mit Bonus %d %%: %d", t.row, t.cur, t.bonus, t.max)) end
         end
         -- Notloesung nur, wenn der Grundwert bekannt ist und noch nicht erreicht
         if not t.max or t.cur >= t.max then goto weiter end

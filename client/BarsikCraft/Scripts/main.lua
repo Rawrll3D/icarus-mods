@@ -205,7 +205,8 @@ local diag = { rest = {}, miss = {} }
 -- Diagnose (nur mit Debug): Aufrufe / mit Kisten / zurueckgesetzt / Gegenstueck fehlt, alle 30 s ins Log.
 local addCalls = {}
 local lastStat = ""
-LoopAsync(30000, function()
+-- LoopAsync laeuft in einem eigenen Thread im selben Lua-Zustand wie die Abfangpunkte -> nur mit Debug starten
+if CONFIG.Debug then LoopAsync(30000, function()
     local parts = {}
     for _, h in ipairs(HOOKS) do
         local c = calls[h.f] or 0
@@ -213,9 +214,9 @@ LoopAsync(30000, function()
     end
     if #stack > 0 then parts[#parts + 1] = "Stapel " .. #stack .. " oben " .. (stack[#stack].f:match(":(%w+)$") or "?") end
     local s = table.concat(parts, ", ")
-    if CONFIG.Debug and s ~= lastStat then lastStat = s; log("STAT Aufrufe/mit Kisten: " .. s) end
+    if s ~= lastStat then lastStat = s; log("STAT Aufrufe/mit Kisten: " .. s) end
     return false
-end)
+end) end
 
 -- Das Spiel uebergibt die Liste oft als Referenz auf eine DAUERHAFTE Liste (Statistik 08.12.: CanSatisfyRecipeInput
 -- 3935 Aufrufe, nur 152 ohne Kisten). Blieben die Kisten darin, zeigten sie nach Abbau/Entladen der Kiste in
@@ -268,11 +269,12 @@ local function makeCallback(h)
     end
 end
 
--- Abfangpunkte je einmal anlegen, sobald die Funktion existiert (UI-Klassen laden spaeter). Nie abmelden.
+-- Abfangpunkte je einmal anlegen, sobald die Funktion existiert. Nie abmelden.
+-- Ohne LoopAsync (eigener Thread, gleicher Lua-Zustand -> Abstuerze): beim Laden und bei jedem InitGameState
+-- (Hauptmenue, Weltbeitritt; Spiel-Thread) versuchen.
 local pending = #HOOKS
-LoopAsync(2000, function()
-    if pending <= 0 then return true end
-    ExecuteInGameThread(function()
+local function tryRegister()
+    if pending <= 0 then return end
         for _, h in ipairs(HOOKS) do
             if not h.done then
                 local fn = StaticFindObject(h.f)
@@ -301,8 +303,11 @@ LoopAsync(2000, function()
                 ::weiter::
             end
         end
-    end)
-    return pending <= 0
+end
+pcall(tryRegister)
+RegisterInitGameStatePostHook(function()
+    local ok, err = pcall(tryRegister)
+    if not ok then log("FEHLER beim Anlegen: " .. tostring(err)) end
 end)
 
 log("geladen")

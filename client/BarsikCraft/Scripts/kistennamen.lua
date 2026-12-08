@@ -158,6 +158,7 @@ end
 ---------------------------------------------------------------- Kistenfenster
 local edit = nil          -- { title = Adresse der Titelleiste, pos = {x,y,z}, orig = "..." } waehrend des Umbenennens
 local focusUntil = 0      -- bis wann ein FOCUS vom Server auf das naechste Kistenfenster wartet
+local pendingTitle = nil   -- { path, addr, till } Kistentitel zum Nachsetzen
 local scanUntil = 0       -- Kistenfenster nur kurz nach einem Anlass suchen (FindAllOf ist teuer, kostet FPS)
 local cachedPC = nil      -- eigener Controller, alle 3 s neu bestimmt (keine Suche pro Abfrage)
 local boxCounter = 0
@@ -397,76 +398,27 @@ RegisterHook("/Script/Engine.PlayerController:ClientMessage", function(Context, 
     scanUntil = os.clock() + 1.0
 end)
 
--- Schleifen mit Waechter: UE4SS verwirft gelegentlich Rueckrufe ("Freed invalid callbacks"). Haengt eine Schleife
--- (kein Herzschlag), wird sie neu gestartet (Pruefung aus den Abfangpunkten, die immer laufen). Immer im Log.
-local loops = {}
-local function runLoop(name, ms, fn)
-    local def = loops[name] or { ms = ms, fn = fn, gen = 0 }
-    loops[name] = def
-    def.gen = def.gen + 1
-    local myGen = def.gen
-    def.beat = os.clock()
-    LoopAsync(def.ms, function()
-        if def.gen ~= myGen then return true end   -- ersetzt: alte Schleife beenden
-        def.beat = os.clock()
-        local ok, err = pcall(def.fn)
-        if not ok then log("FEHLER Schleife " .. name .. ": " .. tostring(err)) end
-        return false
-    end)
-end
-local lastLoopCheck = 0
-local function checkLoops()
-    local now = os.clock()
-    if now - lastLoopCheck < 2.0 then return end
-    lastLoopCheck = now
-    for name, d in pairs(loops) do
-        if now - d.beat > math.max(5.0, d.ms / 1000 * 5) then
-            log("Schleife '" .. name .. "' stand still - neu gestartet")
-            runLoop(name)
-        end
-    end
-end
--- Nach Beitreten/Respawn alle Namen anfordern
-local lastPawn = nil
-local lastBeat = os.clock()
-runLoop("spieler", 3000, function()
-    if CONFIG.Debug and os.clock() - lastBeat > 60 then lastBeat = os.clock(); log("lebt: " .. #entries .. " Namen") end
-    ExecuteInGameThread(function()
-        local pc = localPC()
-        cachedPC = pc
-        local pawn = nil
-        pcall(function() pawn = pc.Pawn end)
-        if not valid(pawn) then return end
-        local key = addr(pawn)
-        if key ~= lastPawn then
-            lastPawn = key
-            entries = {}
-            namesVersion = namesVersion + 1
-            if hudResetHook then hudResetHook() end
-            ExecuteWithDelay(3000, function()
-                ExecuteInGameThread(function()
-                    if sendText(SYNC) then dbg("Namen angefordert") end
-                end)
-            end)
-        end
-    end)
-end)
+-- KEINE LoopAsync/ExecuteWithDelay mehr: die laufen in UE4SS 3.0.1 in einem eigenen Thread, aber im selben
+-- Lua-Zustand wie die Abfangpunkte im Spiel-Thread -> Lua wird von zwei Threads gleichzeitig benutzt -> Abstuerze an
+-- wechselnden Adressen in UE4SS und "Ref was not function" (08.12., schlimmer mit der 15-ms-Schleife).
+-- Stattdessen: tick() wird aus dem SetText-Abfangpunkt aufgerufen (Spiel-Thread, laeuft staendig, weil das Spiel
+-- dauernd Texte setzt). Was Fenster anlegt/sucht, laeuft per ExecuteInGameThread (Engine-Tick, ebenfalls Spiel-Thread).
 
--- Kistenfenster regelmaessig pruefen (Fenster werden bei jedem Oeffnen neu gebaut)
--- busy-Merker (Zeitstempel): keinen neuen Auftrag einreihen, solange der vorige laeuft (sonst Stau = Lag);
--- nach 1 s gilt er als verloren (UE4SS verwirft manchmal Auftraege) - sonst blieb die Mod nach einer Weile stehen
-local scanBusy = false
-runLoop("fenster", 400, function()
-    if scanBusy and os.clock() - scanBusy < 1.0 then return end
-    -- nur suchen, wenn es einen Anlass gibt: FOCUS, neuer Name, F an benannter Kiste, oder Umbenennen laeuft
-    if not edit and os.clock() > scanUntil then return end
-    scanBusy = os.clock()
-    ExecuteInGameThread(function()
-        local ok, err = pcall(scanWindows)
-        if not ok then log("FEHLER Kistenfenster: " .. tostring(err)) end
-        scanBusy = false
-    end)
-end)
+-- Kistentitel, dessen Kiste beim Setzen noch fehlte (siehe nameForChestTitle): gezielt per Pfad nachsetzen
+local function lateTitle()
+    local p = pendingTitle
+    if not p then return end
+    if os.clock() > p.till then pendingTitle = nil; return end
+    local o = nil
+    pcall(function() o = StaticFindObject(p.path) end)
+    if not o or not valid(o) or addr(o) ~= p.addr then pendingTitle = nil; return end   -- Fenster schon weg
+    local tree = outerOf(o); local bar = tree and outerOf(tree)
+    local a = bar and actorOfTitle(bar)
+    if not a then return end   -- Kiste noch nicht eingetragen: naechste Runde
+    pendingTitle = nil
+    local n = nameAt(locOf(a))
+    if n and not edit then setTextBlock(o, n) end
+end
 
 -- F-Wiederholung nach dem Halten wegfiltern: solange neue F hinzukommen, Text zuruecksetzen;
 -- Schutz endet 0,6 s nach dem letzten F (Taste losgelassen), danach normale Eingabe.
@@ -489,14 +441,58 @@ local function guardTick()
         end
     end
 end
-local guardBusy = false
-runLoop("eingabe", 200, function()
-    if edit and edit.guard and not (guardBusy and os.clock() - guardBusy < 1.0) then
-        guardBusy = os.clock()
-        ExecuteInGameThread(function() pcall(guardTick); guardBusy = false end)
-    end
-end)
 
+-- Nach Beitreten/Respawn alle Namen anfordern
+local lastPawn = nil
+local syncAt = nil
+local function checkPawn()
+    local pc = localPC()
+    cachedPC = pc
+    local pawn = nil
+    pcall(function() pawn = pc.Pawn end)
+    if not valid(pawn) then return end
+    local key = addr(pawn)
+    if key ~= lastPawn then
+        lastPawn = key
+        entries = {}
+        namesVersion = namesVersion + 1
+        if hudResetHook then hudResetHook() end
+        syncAt = os.clock() + 3.0
+    end
+end
+
+local ticking = false
+local T = { pawn = -1e9, late = 0, scan = 0, guard = 0, beat = os.clock() }
+local busy = { pawn = false, scan = false, guard = false }   -- Zeitstempel; nach 1 s gilt ein Auftrag als verloren
+local function queue(kind, fn)
+    local now = os.clock()
+    if busy[kind] and now - busy[kind] < 1.0 then return end
+    busy[kind] = now
+    ExecuteInGameThread(function()
+        local ok, err = pcall(fn)
+        if not ok then log("FEHLER " .. kind .. ": " .. tostring(err)) end
+        busy[kind] = false
+    end)
+end
+local function tick()
+    if ticking then return end
+    ticking = true
+    local now = os.clock()
+    if CONFIG.Debug and now - T.beat > 60 then T.beat = now; log("lebt: " .. #entries .. " Namen") end
+    if pendingTitle and now - T.late >= 0.015 then T.late = now; pcall(lateTitle) end
+    if now - T.pawn >= 3.0 then T.pawn = now; queue("pawn", checkPawn) end
+    if syncAt and now >= syncAt then
+        syncAt = nil
+        queue("sync", function() if sendText(SYNC) then dbg("Namen angefordert") end end)
+    end
+    if edit or now <= scanUntil then
+        -- waehrend eines Anlasses alle 100 ms; waehrend des Umbenennens reichen 400 ms (FindAllOf kostet)
+        local iv = (now <= scanUntil) and 0.1 or 0.4
+        if now - T.scan >= iv then T.scan = now; queue("scan", scanWindows) end
+    end
+    if edit and edit.guard and now - T.guard >= 0.2 then T.guard = now; queue("guard", guardTick) end
+    ticking = false
+end
 RegisterKeyBind(Key.RETURN, function()
     ExecuteInGameThread(function()
         local ok, err = pcall(commitEdit)
@@ -568,17 +564,22 @@ local function nameForTitle(tb)
 end
 
 -- Name der Kiste zu einem Kistenfenster-Titel (TitleText > Titelleiste > DeviceInventory.LinkedActor)
-local lastChestScan = 0
-local function nameForChestTitle(tb)
+local function nameForChestTitle(tb, early)
     local tree = outerOf(tb); local bar = tree and outerOf(tree)
     if not bar then return nil end
     local a = actorOfTitle(bar)
-    -- Umbenennen wartet (FOCUS): Fenster ist gerade entstanden -> gleich im naechsten Bild das Textfeld anlegen
-    if (os.clock() < focusUntil or edit) and os.clock() - lastChestScan > 0.3 then
-        lastChestScan = os.clock()
-        ExecuteInGameThread(function() pcall(scanWindows) end)
+    -- Kein ExecuteInGameThread je Aufruf aus diesem sehr haeufigen Abfangpunkt: nur scanUntil/pendingTitle setzen,
+    -- tick() erledigt den Rest gedrosselt.
+    if (os.clock() < focusUntil or edit) then scanUntil = math.max(scanUntil, os.clock() + 1.0) end
+    if not a then
+        if early then return nil end   -- vor dem Schreiben: Nach-Abfangpunkt fragt gleich noch einmal
+        -- Fenster wird gerade gebaut, Kiste (LinkedActor) noch nicht eingetragen: Titel kurz danach nachsetzen.
+        -- Ohne FindAllOf (Ruckler!): Pfad des Textfelds merken, die Fenster-Schleife findet es per StaticFindObject.
+        local path = nil
+        pcall(function() path = tb:GetFullName():match("^%S+%s+(.+)$") end)
+        if path then pendingTitle = { path = path, addr = addr(tb), till = os.clock() + 1.5 } end
+        return nil
     end
-    if not a then return nil end
     return nameAt(locOf(a))
 end
 
@@ -588,23 +589,36 @@ local function titleTarget(Context)
     local a = addr(tb)
     if not a then return nil end
     local kind = classify(tb, a)
-    if kind == "tip" then return tb, nameForTitle(tb) end
-    if kind == "chest" then return tb, nameForChestTitle(tb) end
+    if kind == "tip" then return tb, nameForTitle(tb), kind end
+    if kind == "chest" then return tb, nameForChestTitle(tb, true), kind end
     return nil
 end
 
+-- Ziel wird im Vor-Abfangpunkt bestimmt und fuer den Nach-Abfangpunkt gemerkt: dort liefert UE4SS den Kontext
+-- teils falsch ("Global for __index doesn't exist", 08.12. 19:44) -> SetText auf falschem Objekt = Absturz 0xc.
+-- Stapel, weil unser eigenes SetText im Nach-Abfangpunkt wieder beide Abfangpunkte durchlaeuft.
+local setStack = {}
 RegisterHook("/Script/UMG.TextBlock:SetText",
     function(Context, InText)   -- vorher: Text austauschen
         local now = os.clock()
-        if now - cacheClear > 60 then cacheClear = now; otherTB = {} end   -- Adressen werden wiederverwendet
-        checkLoops()
-        local tb, n = titleTarget(Context)
+        if now - cacheClear > 5 then cacheClear = now; otherTB = {} end   -- Adressen werden wiederverwendet (neues Kistenfenster auf alter Adresse wurde sonst bis zu 60 s uebersehen)
+        pcall(tick)
+        local tb, n, kind = nil, nil, nil
+        pcall(function() tb, n, kind = titleTarget(Context) end)
+        if #setStack > 32 then setStack = {} end   -- Schutz, falls ein Nach-Abfangpunkt ausbleibt
+        setStack[#setStack + 1] = { tb = tb, n = n, kind = kind }
         if not n or injectMode == "nach" or not CONFIG.InjectParam then return end
         local ok = pcall(function() InText:set(keepText(n)) end)
         if not ok then injectMode = "nach"; dbg("Text tauschen vor dem Schreiben geht nicht, setze danach") end
     end,
-    function(Context)           -- nachher: pruefen, notfalls selbst setzen
-        local tb, n = titleTarget(Context)
+    function()                  -- nachher: pruefen, notfalls selbst setzen (Kontext NICHT benutzen, s. o.)
+        local rec = setStack[#setStack]
+        setStack[#setStack] = nil
+        if not rec or not rec.tb or inSet then return end
+        local tb, n = rec.tb, rec.n
+        -- Kistenfenster: nach dem Schreiben ist die Kiste meist schon eingetragen -> jetzt erneut fragen
+        -- (gemerktes Textfeld aus dem Vor-Abfangpunkt, nicht den Kontext des Nach-Abfangpunkts)
+        if not n and rec.kind == "chest" then pcall(function() n = nameForChestTitle(tb, false) end) end
         if not n then return end
         local cur = nil
         pcall(function() cur = tb:GetText():ToString() end)
@@ -617,19 +631,7 @@ RegisterHook("/Script/UMG.TextBlock:SetText",
         pcall(function() tb:SetText(keepText(n)) end)
         inSet = false
     end)
--- F an einer benannten Kiste: Kistenfenster kurz suchen, um den Titel zu setzen (UE4SS-Tastenbelegung blockiert F nicht)
-local lastFScan = 0
-RegisterKeyBind(Key.F, function()
-    if not look then return end
-    if os.clock() - lastFScan < 2.0 then return end   -- gehaltenes F wiederholt die Taste: nur einmal
-    lastFScan = os.clock()
-    scanUntil = os.clock() + 2.5
-    -- Fenster erscheint nach Server-Antwort: frueh und mehrfach nachsehen, damit "Gegenstandsinventar" kaum zu sehen ist
-    for _, ms in ipairs({ 150, 350 }) do
-        ExecuteWithDelay(ms, function()
-            ExecuteInGameThread(function() pcall(scanWindows) end)
-        end)
-    end
-end)
+-- (Keine F-Taste mehr: das Suchen aller Fenster per FindAllOf verursachte bei jedem Oeffnen einen Ruckler.
+--  Den Titel setzt der SetText-Abfangpunkt, notfalls lateTitle per Pfad; Umbenennen laeuft ueber FOCUS vom Server.)
 
 log("Kistennamen geladen (F halten = Umbenennen, Enter = speichern)")
