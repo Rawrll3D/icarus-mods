@@ -123,13 +123,19 @@ local function nearbyInventories()
     return cache.list
 end
 
--- Haengt die Kisten an ein TArray<Inventory> an (ohne Doppelte). Gibt Anzahl angehaengter zurueck.
+-- Haengt die Kisten an ein TArray<Inventory> an (ohne Doppelte). Gibt Anzahl, Anzahl angehaengter, Gesamtzahl
+-- und die urspruenglichen Eintraege zurueck (zum Wiederherstellen nach dem Aufruf).
+-- Elemente der Spiel-Liste NICHT mit IsValid anfassen (nur Adresse): ein geloeschtes Objekt darin = Absturz.
 local function appendChests(arr)
     local have = {}
+    local orig = {}
     local n = #arr
     for i = 1, n do
         local e = arr[i]
-        if e and e:IsValid() then have[e:GetAddress()] = true end
+        orig[i] = e
+        local a = nil
+        pcall(function() a = e:GetAddress() end)
+        if a then have[a] = true end
     end
     local added = 0
     for _, e in ipairs(nearbyInventories()) do
@@ -139,7 +145,7 @@ local function appendChests(arr)
             added = added + 1
         end
     end
-    return n, added, #arr
+    return n, added, #arr, orig
 end
 
 -- Stellen, an denen das Spiel die Inventarliste fuer Rezepte uebergibt.
@@ -152,8 +158,9 @@ local HOOKS = {
     { f = "/Script/Icarus.ProcessingComponent:GetResourceRecipeValidity", idx = 3 },
     { f = "/Script/Icarus.ProcessingComponent:HasSufficientResource", idx = 4 },
     { f = "/Script/Icarus.ProcessingComponent:OnServer_AddProcessingRecipe", idx = 3 },
-    { f = "/Game/UI/Components/UMG_RecipeList.UMG_RecipeList_C:CanCraftItem", idx = 2 },
-    { f = "/Game/UI/Components/UMG_RecipeElementBase.UMG_RecipeElementBase_C:GetPlayerInventories", idx = 1, post = true },
+    -- KEINE Blueprint-Funktionen: dort ruft UE4SS den Nach-Abfangpunkt nie auf (Test 08.12. 19:09) -> Kisten blieben
+    -- dauerhaft in der Fensterliste. CanCraftItem ruft intern ohnehin die Funktionen oben auf.
+
 }
 
 -- Position (1 = erster Parameter nach Context) der ersten Parameter-Liste von Objekten (TArray<Inventory*>).
@@ -193,14 +200,66 @@ local function paramIndex(fn, path)
     return found or firstArr, table.concat(sig, ", "), true
 end
 local calls = {}
+local stack = {}   -- offene Aufrufe (siehe unten)
+local diag = { rest = {}, miss = {} }
+-- Diagnose (nur mit Debug): Aufrufe / mit Kisten / zurueckgesetzt / Gegenstueck fehlt, alle 30 s ins Log.
+local addCalls = {}
+local lastStat = ""
+LoopAsync(30000, function()
+    local parts = {}
+    for _, h in ipairs(HOOKS) do
+        local c = calls[h.f] or 0
+        if c > 0 then parts[#parts + 1] = (h.f:match(":(%w+)$") or h.f) .. " " .. c .. "/" .. (addCalls[h.f] or 0) .. " zurueck " .. (diag.rest[h.f] or 0) .. " fehlt " .. (diag.miss[h.f] or 0) end
+    end
+    if #stack > 0 then parts[#parts + 1] = "Stapel " .. #stack .. " oben " .. (stack[#stack].f:match(":(%w+)$") or "?") end
+    local s = table.concat(parts, ", ")
+    if CONFIG.Debug and s ~= lastStat then lastStat = s; log("STAT Aufrufe/mit Kisten: " .. s) end
+    return false
+end)
+
+-- Das Spiel uebergibt die Liste oft als Referenz auf eine DAUERHAFTE Liste (Statistik 08.12.: CanSatisfyRecipeInput
+-- 3935 Aufrufe, nur 152 ohne Kisten). Blieben die Kisten darin, zeigten sie nach Abbau/Entladen der Kiste in
+-- freien Speicher -> Absturz beim Bruder (Fenster-Tick -> Abfangpunkt, 08.12. 18:53). Deshalb: vor dem Aufruf
+-- anhaengen, nach dem Aufruf die Liste exakt auf den alten Stand zuruecksetzen. Stapel, weil Aufrufe verschachtelt sind.
+
+local function restoreCallback(h)
+    return function(Context, ...)
+        local rec = stack[#stack]
+        if not rec or rec.f ~= h.f then
+            diag.miss[h.f] = (diag.miss[h.f] or 0) + 1
+            return
+        end
+        stack[#stack] = nil
+        if rec.added <= 0 then return end
+        diag.rest[h.f] = (diag.rest[h.f] or 0) + 1
+        -- Parameter aus dem Vor-Abfangpunkt nehmen: im Nach-Abfangpunkt liefert UE4SS die Parameter verschoben
+        -- (Zahl/Struktur statt Liste, Test 08.12. 19:02). Der Speicher des Aufrufs lebt bis zum Ende des Aufrufs.
+        local ok, err = pcall(function()
+            local p = rec.p
+            if not p then return end
+            local arr = p:get()
+            if type(arr) ~= "userdata" then log("WARNUNG keine Liste beim Zuruecksetzen: " .. h.f); return end
+            if #arr ~= rec.total then log("WARNUNG Liste veraendert, nicht zurueckgesetzt: " .. h.f .. " " .. #arr .. "/" .. rec.total); return end
+            arr:Empty()
+            for i = 1, rec.n do arr[i] = rec.orig[i] end
+        end)
+        if not ok then log("FEHLER Zuruecksetzen " .. h.f .. ": " .. tostring(err)) end
+    end
+end
+
 local function makeCallback(h)
     return function(Context, ...)
         local args = { ... }
+        local rec = { f = h.f, added = 0 }
+        stack[#stack + 1] = rec
+        if #stack > 64 then table.remove(stack, 1) end   -- Schutz, falls ein Nach-Abfangpunkt einmal ausbleibt
         local ok, err = pcall(function()
             local p = args[h.idx]
             if not p then return end
-            local n, added, total = appendChests(p:get())
+            local n, added, total, orig = appendChests(p:get())
+            rec.n, rec.added, rec.total, rec.orig, rec.p = n, added, total, orig, p
             calls[h.f] = (calls[h.f] or 0) + 1
+            if added > 0 then addCalls[h.f] = (addCalls[h.f] or 0) + 1 end
             if CONFIG.Debug and (calls[h.f] <= 3 or (h.f:find("OnServer_", 1, true))) then
                 log(string.format("%s: %d eigene + %d Kisten -> %d (Aufruf %d)", h.f:match(":(%w+)$") or h.f, n, added, total, calls[h.f]))
             end
@@ -235,7 +294,7 @@ LoopAsync(2000, function()
                     end
                     local cb = makeCallback(h)
                     local ok, err = pcall(function()
-                        if h.post then RegisterHook(h.f, function() end, cb) else RegisterHook(h.f, cb) end
+                        RegisterHook(h.f, cb, restoreCallback(h))
                     end)
                     log((ok and "Abfangpunkt angelegt: " or "FEHLER beim Anlegen: ") .. h.f .. " (Liste an Position " .. h.idx .. ")" .. (ok and "" or (" " .. tostring(err))))
                 end
