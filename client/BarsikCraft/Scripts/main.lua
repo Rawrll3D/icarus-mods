@@ -169,3 +169,7 @@ LoopAsync(2000, function()
 end)
 
 log("geladen")
+
+-- Kistennamen (eigene Datei, Fehler dort duerfen den Rest nicht stoeren)
+local okN, errN = pcall(require, "kistennamen")
+if not okN then log("FEHLER Kistennamen: " .. tostring(errN)) end

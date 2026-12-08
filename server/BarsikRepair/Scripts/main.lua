@@ -334,3 +334,7 @@ RegisterHook("/Script/Icarus.ProcessingComponent:OnServer_AddProcessingRecipe", 
 end)
 
 log("geladen (" .. (CONFIG.AllBenches and "Reparaturbank + alle Werkbaenke" or "nur Reparaturbank") .. ")")
+
+-- Kistennamen (eigene Datei, Fehler dort duerfen den Rest nicht stoeren)
+local okN, errN = pcall(require, "kistennamen")
+if not okN then log("FEHLER Kistennamen: " .. tostring(errN)) end

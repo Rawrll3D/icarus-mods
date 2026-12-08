@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $hier = Split-Path -Parent $MyInvocation.MyCommand.Path
-$PAKS = @('ChurchOfBarsik_XP2x_P.pak', 'ChurchOfBarsik_ToolYield2x_P.pak', 'ChurchOfBarsik_RepairBench_P.pak')
+$PAKS = @('ChurchOfBarsik_XP2x_P.pak', 'ChurchOfBarsik_ToolYield2x_P.pak', 'ChurchOfBarsik_RepairBench_P.pak', 'ChurchOfBarsik_StorageNames_P.pak')
 
 function Zeile($text, $farbe = 'Gray') { Write-Host $text -ForegroundColor $farbe }
 function Ende($code) {

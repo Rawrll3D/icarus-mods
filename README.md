@@ -19,8 +19,9 @@ Von Hand: Die Zip aus dem [neuesten Release](https://github.com/Rawrll3D/icarus-
 | `ChurchOfBarsik_XP2x_P.pak` | Server + Spieler | doppelte Erfahrung |
 | `ChurchOfBarsik_ToolYield2x_P.pak` | Server + Spieler | doppelter Werkzeug-Ertrag |
 | `ChurchOfBarsik_RepairBench_P.pak` | Server + Spieler | Reparaturbank ab Stufe 1, billig, Reparatur ohne Material |
-| `server/BarsikRepair` (UE4SS-Lua) | nur Server | Werkbank benutzen = kostenlos reparieren; Reparaturbank sortiert danach den Rucksack in Kisten im Umkreis ein; Server-Teil von Craft from Storage |
-| `client/BarsikCraft` (UE4SS-Lua) | Spieler | Craft from Storage: Stationen zählen Material aus Kisten im Umkreis (15 m) mit |
+| `ChurchOfBarsik_StorageNames_P.pak` | Server + Spieler | Kisten: "F halten: Umbenennen" |
+| `server/BarsikRepair` (UE4SS-Lua) | nur Server | Werkbank benutzen = kostenlos reparieren; Reparaturbank sortiert danach den Rucksack in Kisten im Umkreis ein; Server-Teil von Craft from Storage; speichert Kistennamen (`kistennamen.txt`) und verteilt sie |
+| `client/BarsikCraft` (UE4SS-Lua) | Spieler | Craft from Storage: Stationen zählen Material aus Kisten im Umkreis (15 m) mit; Kistennamen: Textfeld nach F halten (Enter speichert), Name im Hinweis beim Draufschauen und als Fenstertitel |
 
 Die Paks werden mit `paks/scripts` aus den Spieldaten des Servers gebaut (`data.pak`) und liegen nur im Release, nicht im Repository.
 

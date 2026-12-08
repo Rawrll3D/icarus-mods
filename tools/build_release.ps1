@@ -13,7 +13,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'dist'
 $name = 'ChurchOfBarsik_Icarus_Mods'
 $st = Join-Path $dist $name
-$PAKS = @('ChurchOfBarsik_XP2x_P.pak', 'ChurchOfBarsik_ToolYield2x_P.pak', 'ChurchOfBarsik_RepairBench_P.pak')
+$PAKS = @('ChurchOfBarsik_XP2x_P.pak', 'ChurchOfBarsik_ToolYield2x_P.pak', 'ChurchOfBarsik_RepairBench_P.pak', 'ChurchOfBarsik_StorageNames_P.pak')
 $u8 = New-Object Text.UTF8Encoding $false
 
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
