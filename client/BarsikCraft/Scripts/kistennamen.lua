@@ -389,10 +389,39 @@ RegisterHook("/Script/Engine.PlayerController:ClientMessage", function(Context, 
     scanUntil = os.clock() + 1.0
 end)
 
+-- Schleifen mit Waechter: UE4SS verwirft gelegentlich Rueckrufe ("Freed invalid callbacks"). Haengt eine Schleife
+-- (kein Herzschlag), wird sie neu gestartet (Pruefung aus den Abfangpunkten, die immer laufen). Immer im Log.
+local loops = {}
+local function runLoop(name, ms, fn)
+    local def = loops[name] or { ms = ms, fn = fn, gen = 0 }
+    loops[name] = def
+    def.gen = def.gen + 1
+    local myGen = def.gen
+    def.beat = os.clock()
+    LoopAsync(def.ms, function()
+        if def.gen ~= myGen then return true end   -- ersetzt: alte Schleife beenden
+        def.beat = os.clock()
+        local ok, err = pcall(def.fn)
+        if not ok then log("FEHLER Schleife " .. name .. ": " .. tostring(err)) end
+        return false
+    end)
+end
+local lastLoopCheck = 0
+local function checkLoops()
+    local now = os.clock()
+    if now - lastLoopCheck < 2.0 then return end
+    lastLoopCheck = now
+    for name, d in pairs(loops) do
+        if now - d.beat > math.max(5.0, d.ms / 1000 * 5) then
+            log("Schleife '" .. name .. "' stand still - neu gestartet")
+            runLoop(name)
+        end
+    end
+end
 -- Nach Beitreten/Respawn alle Namen anfordern
 local lastPawn = nil
 local lastBeat = os.clock()
-LoopAsync(3000, function()
+runLoop("spieler", 3000, function()
     if CONFIG.Debug and os.clock() - lastBeat > 60 then lastBeat = os.clock(); log("lebt: " .. #entries .. " Namen") end
     ExecuteInGameThread(function()
         local pc = localPC()
@@ -413,24 +442,22 @@ LoopAsync(3000, function()
             end)
         end
     end)
-    return false
 end)
 
 -- Kistenfenster regelmaessig pruefen (Fenster werden bei jedem Oeffnen neu gebaut)
 -- busy-Merker (Zeitstempel): keinen neuen Auftrag einreihen, solange der vorige laeuft (sonst Stau = Lag);
 -- nach 1 s gilt er als verloren (UE4SS verwirft manchmal Auftraege) - sonst blieb die Mod nach einer Weile stehen
 local scanBusy = false
-LoopAsync(400, function()
-    if scanBusy and os.clock() - scanBusy < 1.0 then return false end
+runLoop("fenster", 400, function()
+    if scanBusy and os.clock() - scanBusy < 1.0 then return end
     -- nur suchen, wenn es einen Anlass gibt: FOCUS, neuer Name, F an benannter Kiste, oder Umbenennen laeuft
-    if not edit and os.clock() > scanUntil then return false end
+    if not edit and os.clock() > scanUntil then return end
     scanBusy = os.clock()
     ExecuteInGameThread(function()
         local ok, err = pcall(scanWindows)
         if not ok then log("FEHLER Kistenfenster: " .. tostring(err)) end
         scanBusy = false
     end)
-    return false
 end)
 
 -- F-Wiederholung nach dem Halten wegfiltern: solange neue F hinzukommen, Text zuruecksetzen;
@@ -455,12 +482,11 @@ local function guardTick()
     end
 end
 local guardBusy = false
-LoopAsync(200, function()
+runLoop("eingabe", 200, function()
     if edit and edit.guard and not (guardBusy and os.clock() - guardBusy < 1.0) then
         guardBusy = os.clock()
         ExecuteInGameThread(function() pcall(guardTick); guardBusy = false end)
     end
-    return false
 end)
 
 RegisterKeyBind(Key.RETURN, function()
@@ -478,29 +504,37 @@ end)
 -- geprueft (Adresse merken); die angeschaute Sache steht in UMG_TooltipInworld_C.ProjectionActor.CurrentItem.
 -- Ohne Namensliste kehrt der Abfangpunkt sofort zurueck.
 local look = nil          -- { key, name } der zuletzt im Hinweis gezeigten benannten Kiste (fuer die F-Taste)
-local titleTB, otherTB = {}, {}   -- Adresse -> true (Hinweistitel / anderer TextBlock)
+local titleTB, otherTB, chestTB = {}, {}, {}   -- Adresse -> true (Hinweistitel / anderer TextBlock / Kistenfenster-Titel)
 local cacheClear = os.clock()
 local itemCache = { addr = nil, ver = -1, name = nil, key = nil }
 local inSet, injectMode = false, nil   -- injectMode: "param" (Text vor dem Schreiben getauscht) oder "nach"
 
 hudResetHook = function()
-    titleTB, otherTB = {}, {}
+    titleTB, otherTB, chestTB = {}, {}, {}
     itemCache.addr, look = nil, nil
 end
 pcall(function() RegisterLoadMapPreHook(function() hudResetHook() end) end)
 
-local function isTitle(tb, a)
-    if titleTB[a] then return true end
-    if otherTB[a] then return false end
-    local ok = false
+-- TextBlock einordnen (einmal je Adresse): "tip" = Hinweistitel, "chest" = Titel eines Kistenfensters, sonst nil
+local function classify(tb, a)
+    if titleTB[a] then return "tip" end
+    if chestTB[a] then return "chest" end
+    if otherTB[a] then return nil end
+    local kind = nil
     pcall(function()
-        if tb:GetFName():ToString() == "Name" then
-            local tree = outerOf(tb); local w = tree and outerOf(tree)
-            ok = w ~= nil and className(w) == "UMG_TooltipInworld_C"
+        local fn = tb:GetFName():ToString()
+        if fn ~= "Name" and fn ~= "TitleText" then return end
+        local tree = outerOf(tb); local w = tree and outerOf(tree)
+        if not w then return end
+        local cn = className(w)
+        if fn == "Name" and cn == "UMG_TooltipInworld_C" then kind = "tip"
+        elseif fn == "TitleText" and cn == "UMG_DarkTitlebar_C" then
+            local t2 = outerOf(w); local dev = t2 and outerOf(t2)
+            if dev and className(dev):find("DeviceInventory", 1, true) then kind = "chest" end
         end
     end)
-    if ok then titleTB[a] = true else otherTB[a] = true end
-    return ok
+    if kind == "tip" then titleTB[a] = true elseif kind == "chest" then chestTB[a] = true else otherTB[a] = true end
+    return kind
 end
 
 -- Name der Kiste, die der Hinweis zeigt (nil = keine benannte Kiste)
@@ -525,17 +559,37 @@ local function nameForTitle(tb)
     return itemCache.name
 end
 
+-- Name der Kiste zu einem Kistenfenster-Titel (TitleText > Titelleiste > DeviceInventory.LinkedActor)
+local lastChestScan = 0
+local function nameForChestTitle(tb)
+    local tree = outerOf(tb); local bar = tree and outerOf(tree)
+    if not bar then return nil end
+    local a = actorOfTitle(bar)
+    -- Umbenennen wartet (FOCUS): Fenster ist gerade entstanden -> gleich im naechsten Bild das Textfeld anlegen
+    if (os.clock() < focusUntil or edit) and os.clock() - lastChestScan > 0.3 then
+        lastChestScan = os.clock()
+        ExecuteInGameThread(function() pcall(scanWindows) end)
+    end
+    if not a then return nil end
+    return nameAt(locOf(a))
+end
+
 local function titleTarget(Context)
     if inSet or #entries == 0 then return nil end
     local tb = Context:get()
     local a = addr(tb)
-    if not a or not isTitle(tb, a) then return nil end
-    return tb, nameForTitle(tb)
+    if not a then return nil end
+    local kind = classify(tb, a)
+    if kind == "tip" then return tb, nameForTitle(tb) end
+    if kind == "chest" then return tb, nameForChestTitle(tb) end
+    return nil
 end
 
 RegisterHook("/Script/UMG.TextBlock:SetText",
     function(Context, InText)   -- vorher: Text austauschen
-        if os.clock() - cacheClear > 60 then cacheClear = os.clock(); otherTB = {} end   -- Adressen werden wiederverwendet
+        local now = os.clock()
+        if now - cacheClear > 60 then cacheClear = now; otherTB = {} end   -- Adressen werden wiederverwendet
+        checkLoops()
         local tb, n = titleTarget(Context)
         if not n or injectMode == "nach" or not CONFIG.InjectParam then return end
         local ok = pcall(function() InText:set(FText(n)) end)
