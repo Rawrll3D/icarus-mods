@@ -1,4 +1,4 @@
-# Baut das Mitspieler-Paket dist\ChurchOfBarsik_Icarus_Mods.zip aus diesem Repository.
+﻿# Baut das Mitspieler-Paket dist\ChurchOfBarsik_Icarus_Mods.zip aus diesem Repository.
 # Aufruf:  powershell -File tools\build_release.ps1 -Version v1.0.0
 # Optional danach veröffentlichen:  -Veroeffentlichen -Notizen "Was ist neu"
 param(
@@ -23,8 +23,8 @@ foreach ($f in 'INSTALLIEREN.bat', 'DEINSTALLIEREN.bat', 'ANLEITUNG.txt') { Copy
 Copy-Item "$root\installer\installieren.ps1" "$st\dateien\"
 foreach ($p in $PAKS) { Copy-Item (Join-Path $PaksQuelle $p) "$st\dateien\Paks_mods\" }
 
-Copy-Item "$UE4SSBasis\dwmapi.dll" "$st\dateien\Binaries_Win64\dwmapi.dll" -Force -ErrorAction SilentlyContinue
-if (-not (Test-Path "$st\dateien\Binaries_Win64")) { New-Item -ItemType Directory "$st\dateien\Binaries_Win64" | Out-Null; Copy-Item "$UE4SSBasis\dwmapi.dll" "$st\dateien\Binaries_Win64\" }
+New-Item -ItemType Directory -Force "$st\dateien\Binaries_Win64" | Out-Null
+Copy-Item "$UE4SSBasis\dwmapi.dll" "$st\dateien\Binaries_Win64\"
 Copy-Item "$UE4SSBasis\ue4ss" "$st\dateien\Binaries_Win64\" -Recurse
 $bc = "$st\dateien\Binaries_Win64\ue4ss\Mods\BarsikCraft"
 New-Item -ItemType Directory -Force "$bc\Scripts" | Out-Null
