@@ -5,7 +5,7 @@ param([switch]$Erzwingen)
 
 $ErrorActionPreference = 'Stop'
 $REPO  = 'Rawrll3D/icarus-mods'
-$ASSET = 'ChurchOfBarsik_Icarus_Mods.zip'
+$ZIPNAME = 'ChurchOfBarsik_Icarus_Mods.zip'
 $state = Join-Path $env:LOCALAPPDATA 'ChurchOfBarsik'
 $verFile = Join-Path $state 'icarus_version.txt'
 
@@ -28,8 +28,8 @@ try {
     Ende 1
 }
 $neu = $rel.tag_name
-$asset = $rel.assets | Where-Object { $_.name -eq $ASSET } | Select-Object -First 1
-if (-not $asset) { Zeile "Im neuesten Release fehlt $ASSET. Bitte Bescheid sagen." Red; Ende 1 }
+$anhang = $rel.assets | Where-Object { $_.name -eq $ZIPNAME } | Select-Object -First 1
+if (-not $anhang) { Zeile "Im neuesten Release fehlt $ZIPNAME. Bitte Bescheid sagen." Red; Ende 1 }
 
 $alt = ''
 if (Test-Path $verFile) { $alt = (Get-Content $verFile -Raw).Trim() }
@@ -47,11 +47,11 @@ if ($alt -eq $neu -and -not $Erzwingen) {
 $tmp = Join-Path $env:TEMP ("ChurchOfBarsik_" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
-    $zip = Join-Path $tmp $ASSET
+    $zip = Join-Path $tmp $ZIPNAME
     Zeile ''
-    Zeile "Lade $ASSET ($([math]::Round($asset.size / 1MB, 1)) MB) ..."
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing -Headers @{ 'User-Agent' = 'ChurchOfBarsik-Updater' }
-    if ((Get-Item $zip).Length -ne $asset.size) { throw 'Download unvollständig' }
+    Zeile "Lade $ZIPNAME ($([math]::Round($anhang.size / 1MB, 1)) MB) ..."
+    Invoke-WebRequest -Uri $anhang.browser_download_url -OutFile $zip -UseBasicParsing -Headers @{ 'User-Agent' = 'ChurchOfBarsik-Updater' }
+    if ((Get-Item $zip).Length -ne $anhang.size) { throw 'Download unvollständig' }
     Expand-Archive -Path $zip -DestinationPath $tmp -Force
     $inst = Get-ChildItem $tmp -Recurse -Filter 'installieren.ps1' | Select-Object -First 1
     if (-not $inst) { throw 'installieren.ps1 nicht im Paket gefunden' }
