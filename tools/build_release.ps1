@@ -29,8 +29,10 @@ Copy-Item "$UE4SSBasis\ue4ss" "$st\dateien\Binaries_Win64\" -Recurse
 $bc = "$st\dateien\Binaries_Win64\ue4ss\Mods\BarsikCraft"
 New-Item -ItemType Directory -Force "$bc\Scripts" | Out-Null
 New-Item -ItemType File "$bc\enabled.txt" -Force | Out-Null
-$lua = [IO.File]::ReadAllText("$root\client\BarsikCraft\Scripts\main.lua").Replace('Debug = true,', 'Debug = false,')
-[IO.File]::WriteAllText("$bc\Scripts\main.lua", $lua, $u8)
+foreach ($luaDatei in Get-ChildItem "$root\client\BarsikCraft\Scripts" -Filter *.lua) {   # alle Lua-Dateien (main.lua, kistennamen.lua, ...)
+    $lua = [IO.File]::ReadAllText($luaDatei.FullName).Replace('Debug = true,', 'Debug = false,')
+    [IO.File]::WriteAllText("$bc\Scripts\$($luaDatei.Name)", $lua, $u8)
+}
 Set-Content -Path "$st\VERSION.txt" -Value $Version -Encoding ascii
 
 # Zip mit Vorwärts-Schrägstrichen (Compress-Archive in PS 5.1 schreibt Backslashes)
