@@ -19,6 +19,8 @@ local CONFIG = {
     ContainerClasses = { "Crate", "Cupboard", "Ice", "Box", "Chest", "Locker", "Fridge", "Cabinet", "Storage" },
     ContainerExclude = { "Overflow", "Drop", "Trough", "ArmourStand", "Gravestone", "Rack" },
     BackpackNames = { "Backpack" },               -- Teil des Inventarnamens; nie Hotbar/Ausruestung
+    -- true = beim Herstellen im Inventar fehlende Zutaten vorher aus Kisten im Umkreis in den Rucksack holen
+    CharacterCrafting = true,
     Debug = false,
 }
 
@@ -364,13 +366,173 @@ local function chestInventoriesNear(loc)
     return list
 end
 
+-- ===================== Herstellen im Inventar: Zutaten aus Kisten holen =====================
+-- Kisten an die Inventarliste des Spielers zu haengen liess den Server abstuerzen (08.12. 22:32 live, 22:41 Test;
+-- nur am Spieler, an Stationen nicht). Stattdessen legt der Server vor dem Auftrag die fehlenden Zutaten aus den
+-- Kisten im Umkreis in den Rucksack; danach laeuft alles wie im Spiel. Zutaten aus recipe_data.lua (Grundmengen
+-- ohne Talent-Rabatt -> eher etwas zu viel, der Rest bleibt im Rucksack).
+local okR, RECIPES = pcall(require, "recipe_data")
+if not okR then log("FEHLER recipe_data: " .. tostring(RECIPES)); RECIPES = {} end
+local STACKENUM = nil
+local function stackEnumValue()
+    if STACKENUM ~= nil then return STACKENUM end
+    local e = StaticFindObject("/Script/Icarus.EDynamicItemProperties")
+    if e and e:IsValid() then
+        e:ForEachName(function(name, value)
+            local n = name:ToString()
+            if n:match("::ItemableStack$") or n == "ItemableStack" then STACKENUM = value end
+        end)
+    end
+    if STACKENUM == nil then log("FEHLER: Enum-Wert ItemableStack nicht gefunden"); STACKENUM = false end
+    return STACKENUM
+end
+
+-- Liste der belegten Plaetze { loc, row, n }
+local function slotList(inv)
+    local list = {}
+    local se = stackEnumValue()
+    inv.Slots.Slots:ForEach(function(_, e)
+        local slot = e:get()
+        local row = slot.ItemData.ItemStaticData.RowName:ToString()
+        if row ~= "None" and row ~= "" then
+            local n = 1
+            if se then
+                slot.ItemData.ItemDynamicData:ForEach(function(_, d)
+                    local dd = d:get()
+                    if dd.PropertyType == se then n = dd.Value end
+                end)
+            end
+            list[#list + 1] = { loc = slot.Index, row = row, n = n }
+        end
+    end)
+    return list
+end
+
+-- erster leerer Platz (nil = voll)
+local function freeSlot(inv)
+    local free = nil
+    pcall(function()
+        inv.Slots.Slots:ForEach(function(_, e)
+            if free then return end
+            local slot = e:get()
+            local row = slot.ItemData.ItemStaticData.RowName:ToString()
+            if row == "None" or row == "" then free = slot.Index end
+        end)
+    end)
+    return free
+end
+
+local function countRow(inv, row)
+    local n = 0
+    pcall(function() for _, s in ipairs(slotList(inv)) do if s.row == row then n = n + s.n end end end)
+    return n
+end
+
+local function pullForCharacterRecipe(character, recipeRow, count, playerInvs)
+    local inputs = RECIPES[recipeRow]
+    if not inputs then
+        if CONFIG.Debug then log("Inventar-Herstellen " .. recipeRow .. ": keine Zutatenliste") end
+        return
+    end
+    local pc = nil
+    pcall(function() pc = character:GetController() end)
+    if not pc or not pc:IsValid() then pcall(function() pc = character.Controller end) end
+    if not pc or not pc:IsValid() then log("Inventar-Herstellen: kein Controller"); return end
+    count = math.max(1, math.floor(tonumber(count) or 1))
+    -- vorhandene Menge in den Spieler-Inventaren, Ziel = Rucksack
+    local have, target = {}, nil
+    for _, inv in ipairs(playerInvs) do
+        for _, s in ipairs(slotList(inv)) do have[s.row] = (have[s.row] or 0) + s.n end
+        if not target and matchAny(invName(inv), CONFIG.BackpackNames) then target = inv end
+    end
+    if CONFIG.Debug then
+        local nm = {}
+        for _, inv in ipairs(playerInvs) do nm[#nm + 1] = invName(inv) end
+        log("Inventar-Herstellen " .. recipeRow .. " x" .. count .. ", Spieler-Inventare: " .. table.concat(nm, ", "))
+    end
+    if not target then target = playerInvs[1] end
+    if not target then log("Inventar-Herstellen: kein Rucksack"); return end
+    local need = {}
+    local any = false
+    for _, inp in ipairs(inputs) do
+        local short = inp[2] * count - (have[inp[1]] or 0)
+        if short > 0 then need[inp[1]] = (need[inp[1]] or 0) + short; any = true end
+    end
+    if not any then return end
+    local moved = {}
+    for _, chest in ipairs(chestInventoriesNear(character:K2_GetActorLocation())) do
+        if not any then break end
+        if chest:IsValid() then
+            for _, s in ipairs(slotList(chest)) do
+                local want = need[s.row]
+                if want and want > 0 then
+                    local take = math.min(want, s.n)
+                    -- Spielfunktion "Ziehen mit Menge" (wie mit der Maus): nur einfache Parameter.
+                    -- RemoveItem/ForceAddItems (Gegenstandsdaten als Struktur/Liste) liessen UE4SS abstuerzen (Test 22:56).
+                    local dest = freeSlot(target)
+                    if not dest then
+                        log("Inventar-Herstellen: Rucksack voll")
+                        any = false
+                        break
+                    end
+                    local before = countRow(target, s.row)
+                    local okM, err = pcall(function() pc:OnServer_ShiftItem(chest, s.loc, target, dest, take) end)
+                    local got = countRow(target, s.row) - before
+                    if CONFIG.Debug then log(string.format("  %s: Kiste Platz %d -> Rucksack Platz %d, %d angefordert, %d angekommen%s", s.row, s.loc, dest, take, got, okM and "" or (" FEHLER " .. tostring(err)))) end
+                    if got > 0 then
+                        need[s.row] = want - got
+                        moved[s.row] = (moved[s.row] or 0) + got
+                    end
+                end
+            end
+            any = false
+            for _, v in pairs(need) do if v > 0 then any = true end end
+        end
+    end
+    if CONFIG.Debug then
+        local parts = {}
+        for r, v in pairs(moved) do parts[#parts + 1] = r .. " " .. v end
+        local miss = {}
+        for r, v in pairs(need) do if v > 0 then miss[#miss + 1] = r .. " " .. v end end
+        log(string.format("Inventar-Herstellen %s x%d: geholt %s%s", recipeRow, count, (#parts > 0 and table.concat(parts, ", ") or "nichts"), (#miss > 0 and (", fehlt " .. table.concat(miss, ", ")) or "")))
+    end
+end
+
 RegisterHook("/Script/Icarus.ProcessingComponent:OnServer_AddProcessingRecipe", function(Context, Recipe, Count, AdditionalInventories, Player)
     local ok, err = pcall(function()
         local comp = Context:get()
         if not comp or not comp:IsValid() then return end
         local owner = comp:GetOwner()
         if not owner or not owner:IsValid() then return end
+        -- Nur Stationen: Herstellen im Inventar (Komponente am Spieler) mit Kisten liess den Server abstuerzen
+        -- (08.12. 22:32, Bandage im Inventar). Dort bleibt alles wie im Spiel.
+        local isChar = className(owner):find("Character", 1, true) ~= nil
+        if isChar then
+            -- Nie Kisten an die Liste haengen (Absturz), sondern Zutaten vorher in den Rucksack holen
+            if not CONFIG.CharacterCrafting then return end
+            local invs = {}
+            local a2 = AdditionalInventories:get()
+            for i = 1, #a2 do local e = a2[i]; if e and e:IsValid() then invs[#invs + 1] = e end end
+            if #invs == 0 then
+                pcall(function() owner.InventoryComponent.Inventories:ForEach(function(_, v) local x = v:get(); if x and x:IsValid() then invs[#invs + 1] = x end end) end)
+            end
+            local rn = Recipe:get().RowName:ToString()
+            pullForCharacterRecipe(owner, rn, Count:get(), invs)
+            return
+        end
         local arr = AdditionalInventories:get()
+        if CONFIG.Debug then
+            local parts = {}
+            for i = 1, #arr do
+                local e = arr[i]
+                local s = "?"
+                pcall(function() s = e:GetFullName():match("([^%.:]+)$") or "?" end)
+                parts[#parts + 1] = s
+            end
+            local rn = "?"
+            pcall(function() rn = Recipe:get().RowName:ToString() end)
+            log(string.format("Herstellauftrag VOR: %s Komponente %s Rezept %s Anzahl %s, vom Client %d: %s", className(owner), className(comp), rn, tostring(Count:get()), #arr, table.concat(parts, ", ")))
+        end
         local have = {}
         local n = #arr
         for i = 1, n do local e = arr[i]; if e and e:IsValid() then have[e:GetAddress()] = true end end
@@ -385,6 +547,9 @@ RegisterHook("/Script/Icarus.ProcessingComponent:OnServer_AddProcessingRecipe", 
         if CONFIG.Debug then log(string.format("Herstellauftrag an %s: %d Inventare + %d Kisten -> %d", className(owner), n, added, #arr)) end
     end)
     if not ok then log("FEHLER Herstellauftrag: " .. tostring(err)) end
+end, function()
+    -- Nach-Abfangpunkt nur als Messpunkt (Parameter hier nicht benutzen)
+    if CONFIG.Debug then log("Herstellauftrag NACH: Spielfunktion fertig") end
 end)
 
 log("geladen (" .. (CONFIG.AllBenches and "Reparaturbank + alle Werkbaenke" or "nur Reparaturbank") .. ")")
