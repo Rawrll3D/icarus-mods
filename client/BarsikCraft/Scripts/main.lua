@@ -10,7 +10,7 @@ local CONFIG = {
     MaxContainers = 48,
     ContainerClasses = { "Crate", "Cupboard", "Ice", "Box", "Chest", "Locker", "Fridge", "Cabinet", "Storage" },
     ContainerExclude = { "Overflow", "Drop", "Trough", "ArmourStand", "Gravestone", "Rack" },
-    Debug = true,
+    Debug = false,
 }
 
 local HOOK_FUNC = "/Game/UI/Components/UMG_RecipeElementBase.UMG_RecipeElementBase_C:GetPlayerInventories"

@@ -19,7 +19,7 @@ local CONFIG = {
     ContainerClasses = { "Crate", "Cupboard", "Ice", "Box", "Chest", "Locker", "Fridge", "Cabinet", "Storage" },
     ContainerExclude = { "Overflow", "Drop", "Trough", "ArmourStand", "Gravestone", "Rack" },
     BackpackNames = { "Backpack" },               -- Teil des Inventarnamens; nie Hotbar/Ausruestung
-    Debug = true,
+    Debug = false,
 }
 
 local MAXDUR = require("repair_data")
