@@ -1,0 +1,4 @@
+@echo off
+title Church of Barsik - Icarus-Mods
+rem Laedt immer das aktuelle Update-Skript von GitHub (github.com/Rawrll3D/icarus-mods) und fuehrt es aus.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; $ProgressPreference='SilentlyContinue'; $p=Join-Path $env:TEMP 'ChurchOfBarsik_icarus_update.ps1'; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Rawrll3D/icarus-mods/main/installer/update.ps1' -OutFile $p } catch { Write-Host ('GitHub ist nicht erreichbar: ' + $_.Exception.Message) -ForegroundColor Red; Read-Host 'Zum Schliessen Enter druecken'; exit 1 }; & $p"

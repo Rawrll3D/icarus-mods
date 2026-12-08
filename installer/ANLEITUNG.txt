@@ -1,0 +1,100 @@
+﻿ICARUS-MODS FÜR "CHURCH OF BARSIK" – INSTALLATIONSANLEITUNG
+============================================================
+
+SO GEHT'S (EINFACH)
+===================
+1. Die Zip-Datei in "Downloads" entpacken (Rechtsklick -> "Alle extrahieren...").
+2. Icarus komplett beenden.
+3. Im entpackten Ordner doppelt auf  INSTALLIEREN.bat  klicken.
+   Falls Windows "Der Computer wurde durch Windows geschützt" anzeigt:
+   auf "Weitere Informationen" und dann "Trotzdem ausführen" klicken.
+4. Das Fenster sucht Icarus selbst, kopiert alles und sagt am Ende "Fertig!".
+5. Icarus starten und "Church of Barsik" beitreten.
+
+Wieder entfernen: doppelt auf  DEINSTALLIEREN.bat  klicken.
+Die alte Mod "IcarusCraftNet" (Taste N) schaltet INSTALLIEREN.bat automatisch ab.
+
+Wer es lieber von Hand machen will: siehe "Von Hand installieren" weiter unten.
+
+Was die Mods machen
+-------------------
+- ChurchOfBarsik_XP2x_P.pak ............ doppelte Erfahrung
+- ChurchOfBarsik_ToolYield2x_P.pak ..... doppelter Ertrag beim Holzfällen, Abbauen, Häuten, Ernten
+- ChurchOfBarsik_RepairBench_P.pak ..... Reparaturbank ab Spielstart ohne Talent,
+                                          direkt aus dem Inventar baubar (30 Holz, 12 Stein, 20 Faser);
+                                          Reparieren kostet kein Material
+- Reparaturbank benutzen (E) – läuft auf dem Server, dafür musst du nichts installieren:
+    * alles, was du bei dir trägst, wird kostenlos repariert (auch Handwerks-Bonus)
+    * danach wird dein Rucksack in Kisten im Umkreis von ca. 15 m einsortiert –
+      jeweils nur in Kisten, in denen derselbe Gegenstand schon liegt.
+      Hotbar und Ausrüstung bleiben, wo sie sind.
+    * andere Werkbänke reparieren nur, sie sortieren nicht ein
+- Mod "BarsikCraft" (Ordner dateien\Binaries_Win64):
+    * Craften aus Kisten: Werkbänke und Stationen zählen Material aus Kisten im
+      Umkreis von ca. 15 m mit und nehmen es beim Herstellen direkt aus den Kisten
+
+Ohne die drei .pak-Dateien passt dein Spiel nicht zum Server.
+Alle Dateien müssen genau so sein wie auf dem Server – nichts von Nexus o. Ä. dazulegen.
+
+
+Von Hand installieren
+=====================
+
+Schritt 1: Icarus-Ordner finden
+-------------------------------
+Icarus komplett beenden.
+Steam -> Bibliothek -> Rechtsklick auf "Icarus" -> Verwalten -> Lokale Dateien durchsuchen.
+Es öffnet sich ein Ordner, meist:
+    C:\Program Files (x86)\Steam\steamapps\common\Icarus
+Darin gibt es einen Unterordner "Icarus". Im Folgenden heißt
+    ...\Icarus\Icarus\
+genau dieser Unterordner.
+
+
+Schritt 2: Die drei .pak-Dateien
+--------------------------------
+Ordner öffnen (falls "mods" fehlt: neuen Ordner "mods" anlegen):
+    ...\Icarus\Icarus\Content\Paks\mods\
+Die drei Dateien aus dem Ordner "dateien\Paks_mods" dieses Pakets dort hineinkopieren.
+Wenn Windows fragt: "Dateien im Ziel ersetzen".
+
+
+Schritt 3: Craften aus Kisten
+-----------------------------
+Ordner öffnen:
+    ...\Icarus\Icarus\Binaries\Win64\
+(dort liegt auch "Icarus-Win64-Shipping.exe")
+Aus dem Ordner "dateien\Binaries_Win64" dieses Pakets BEIDES dort hineinkopieren:
+    - dwmapi.dll
+    - den ganzen Ordner "ue4ss"
+Wenn Windows fragt: "Dateien im Ziel ersetzen".
+
+WICHTIG, falls du das alte Paket installiert hattest:
+Den Ordner
+    ...\Icarus\Icarus\Binaries\Win64\ue4ss\Mods\IcarusCraftNet
+LÖSCHEN. Das war die alte Mod (Taste N), die Abstürze verursacht hat.
+Läuft sie zusammen mit BarsikCraft, wird Material doppelt gezählt.
+
+
+Schritt 4: Spielen
+------------------
+Icarus normal über Steam starten, Server "Church of Barsik" beitreten.
+Test: Holz in eine Kiste neben einer Werkbank legen (nicht im Rucksack haben)
+-> an der Werkbank wird das Holz mitgezählt und beim Herstellen verbraucht.
+
+Hinweis: Windows Defender oder ein Virenscanner kann bei dwmapi.dll warnen,
+weil sie sich ins Spiel einklinkt. Sie gehört zu UE4SS, einem quelloffenen
+Mod-Werkzeug für Unreal-Spiele.
+
+
+Wieder entfernen
+----------------
+- ...\Icarus\Icarus\Content\Paks\mods\ : die drei ChurchOfBarsik_*.pak löschen
+- ...\Icarus\Icarus\Binaries\Win64\ : dwmapi.dll und Ordner ue4ss löschen
+(Ohne die .pak-Dateien passt das Spiel dann nicht mehr zum Server.)
+
+
+Nach Icarus-Updates
+-------------------
+Kann sein, dass die Mods neu gebaut werden müssen. Dann gibt es ein neues Paket –
+einfach wie oben drüberkopieren.

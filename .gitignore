@@ -1,0 +1,12 @@
+﻿# Bauergebnisse und große Binärdateien (nur im Release)
+dist/
+*.zip
+*.pak
+*.dll
+# niemals: Server-Konfigurationen, Passwörter, Welten, Backups, Logs
+ServerSettings.ini
+*passwort*
+*password*
+*.log
+Saved/
+PlayerData/
