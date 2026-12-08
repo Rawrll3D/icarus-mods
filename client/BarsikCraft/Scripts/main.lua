@@ -76,7 +76,12 @@ local function rebuild()
             pcall(function()
                 comp.Inventories:ForEach(function(_, v)
                     local inv = v:get()
-                    if inv and inv:IsValid() then table.insert(list, inv) end
+                    if inv and inv:IsValid() then
+                        -- Pfad merken: damit wird vor jeder Nutzung geprueft, ob das Objekt noch existiert
+                        local path = nil
+                        pcall(function() path = inv:GetFullName():match("^%S+%s+(.+)$") end)
+                        if path then table.insert(list, { obj = inv, path = path, addr = inv:GetAddress() }) end
+                    end
                 end)
             end)
         end
@@ -90,7 +95,30 @@ local function nearbyInventories()
         local ok, res = pcall(rebuild)
         cache.list = ok and res or {}
         cache.t = t
-        if CONFIG.Debug then log("Kisten-Inventare im Umkreis: " .. #cache.list .. (ok and "" or (" FEHLER " .. tostring(res)))) end
+        cache.v = t
+        if not cache.checked and #cache.list > 0 then
+            cache.checked = true
+            local e = cache.list[1]
+            local o = nil
+            pcall(function() o = StaticFindObject(e.path) end)
+            log("Pruefung Kisten-Suche: " .. ((o and o:IsValid() and o:GetAddress() == e.addr) and "OK" or "FEHLGESCHLAGEN") .. " (" .. #cache.list .. " Inventare, z.B. " .. e.path .. ")")
+        end        if CONFIG.Debug then log("Kisten-Inventare im Umkreis: " .. #cache.list .. (ok and "" or (" FEHLER " .. tostring(res)))) end
+    elseif t - (cache.v or -1e9) >= 16 then
+        -- Zwischengespeicherte Inventare koennen inzwischen geloescht sein (Kiste abgebaut, ausser Reichweite
+        -- entladen). Ein geloeschtes Objekt in der Liste liest das Spiel als Zeiger in freien Speicher -> Absturz
+        -- (Bruder 08.12., 0x100000008). Deshalb hoechstens einmal pro Bild per Namenssuche neu bestaetigen.
+        cache.v = t
+        local keep = {}
+        for _, e in ipairs(cache.list) do
+            local o = nil
+            pcall(function() o = StaticFindObject(e.path) end)
+            if o and o:IsValid() and o:GetAddress() == e.addr then
+                e.obj = o
+                keep[#keep + 1] = e
+            end
+        end
+        if #keep ~= #cache.list and CONFIG.Debug then log("Kisten-Inventare verschwunden: " .. (#cache.list - #keep)) end
+        cache.list = keep
     end
     return cache.list
 end
@@ -104,10 +132,10 @@ local function appendChests(arr)
         if e and e:IsValid() then have[e:GetAddress()] = true end
     end
     local added = 0
-    for _, inv in ipairs(nearbyInventories()) do
-        if inv:IsValid() and not have[inv:GetAddress()] then
-            arr[#arr + 1] = inv
-            have[inv:GetAddress()] = true
+    for _, e in ipairs(nearbyInventories()) do
+        if not have[e.addr] then
+            arr[#arr + 1] = e.obj
+            have[e.addr] = true
             added = added + 1
         end
     end
@@ -128,6 +156,42 @@ local HOOKS = {
     { f = "/Game/UI/Components/UMG_RecipeElementBase.UMG_RecipeElementBase_C:GetPlayerInventories", idx = 1, post = true },
 }
 
+-- Position (1 = erster Parameter nach Context) der ersten Parameter-Liste von Objekten (TArray<Inventory*>).
+-- Nur fuer eingebaute Funktionen (/Script/...): dort enthaelt die Beschreibung genau die Parameter + ReturnValue.
+-- (Blueprint-Funktionen haben dahinter noch lokale Variablen; dort bleibt die eingetragene Position.)
+-- Liefert idx (nil = keine), Signatur-Text, ob die Beschreibung lesbar war.
+local function propInfo(prop)
+    local name, cn, inner = "?", "?", ""
+    pcall(function() name = prop:GetFName():ToString() end)
+    pcall(function() cn = prop:GetClass():GetFName():ToString() end)
+    if cn == "ArrayProperty" then
+        pcall(function() inner = prop:GetInner():GetClass():GetFName():ToString() end)
+        pcall(function() inner = inner .. "<" .. prop:GetInner():GetPropertyClass():GetFName():ToString() .. ">" end)
+    end
+    return name, cn, inner
+end
+
+local function paramIndex(fn, path)
+    local idx, found, firstArr, sig = 0, nil, nil, {}
+    local ok, err = pcall(function()
+        fn:ForEachProperty(function(prop)
+            local name, cn, inner = propInfo(prop)
+            if name == "ReturnValue" then return end
+            idx = idx + 1
+            sig[#sig + 1] = idx .. "=" .. name .. ":" .. cn .. (inner ~= "" and ("/" .. inner) or "")
+            if cn == "ArrayProperty" and not firstArr then firstArr = idx end
+            if not found and cn == "ArrayProperty" and inner:find("ObjectProperty", 1, true)
+                and (not inner:find("<", 1, true) or inner:find("Inventor", 1, true)) then
+                found = idx
+            end
+        end)
+    end)
+    if not ok then return nil, tostring(err), false end
+    if idx == 0 then return nil, "keine Parameter gefunden", false end
+    if path:sub(1, 8) ~= "/Script/" then return nil, table.concat(sig, ", "), false end   -- Blueprint: nur anzeigen
+    -- Innentyp nicht lesbar -> erste Liste nehmen; gar keine Liste -> nil (Abfangpunkt wird uebersprungen)
+    return found or firstArr, table.concat(sig, ", "), true
+end
 local calls = {}
 local function makeCallback(h)
     return function(Context, ...)
@@ -156,12 +220,26 @@ LoopAsync(2000, function()
                 if fn and fn:IsValid() then
                     h.done = true
                     pending = pending - 1
+                    -- Position der Inventarliste aus der Funktionsbeschreibung bestimmen statt fest annehmen:
+                    -- eine falsche Position liest Zahlen als Liste -> Absturz (Bruder 08.12., 0x100000008)
+                    local idx, sig, okR = paramIndex(fn, h.f)
+                    if okR then
+                        if not idx then
+                            log("UEBERSPRUNGEN (keine Inventarliste): " .. h.f .. " (" .. sig .. ")")
+                            goto weiter
+                        end
+                        if idx ~= h.idx then log("Position korrigiert " .. h.idx .. " -> " .. idx .. ": " .. h.f .. " (" .. sig .. ")") end
+                        h.idx = idx
+                    else
+                        log("Position " .. h.idx .. " wie eingetragen: " .. h.f .. " (" .. tostring(sig):sub(1, 300) .. ")")
+                    end
                     local cb = makeCallback(h)
                     local ok, err = pcall(function()
                         if h.post then RegisterHook(h.f, function() end, cb) else RegisterHook(h.f, cb) end
                     end)
-                    log((ok and "Abfangpunkt angelegt: " or "FEHLER beim Anlegen: ") .. h.f .. (ok and "" or (" " .. tostring(err))))
+                    log((ok and "Abfangpunkt angelegt: " or "FEHLER beim Anlegen: ") .. h.f .. " (Liste an Position " .. h.idx .. ")" .. (ok and "" or (" " .. tostring(err))))
                 end
+                ::weiter::
             end
         end
     end)

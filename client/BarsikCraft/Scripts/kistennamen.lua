@@ -26,7 +26,7 @@ local CONFIG = {
                          "Refrigerator", "Freeze", "Kitchen", "Pottery" },
     ContainerExclude = { "Overflow", "Drop", "Trough", "ArmourStand", "Gravestone", "Rack" },
     Debug = false,
-    InjectParam = true,   -- Hinweistitel vor dem Schreiben tauschen (false = erst danach setzen)
+    InjectParam = false,  -- Text VOR dem Schreiben im Speicher tauschen: aus, Verdacht auf Abstuerze (08.12.); stattdessen danach setzen
 }
 
 local PREFIX = "BKN|"
@@ -102,6 +102,15 @@ local function nameAt(p)
     return i and entries[i].name or nil
 end
 
+-- Texte (FText) nur einmal je Zeichenkette erzeugen und dauerhaft behalten: Ob UE4SS die Lebensdauer beim
+-- Uebergeben an das Spiel richtig zaehlt, ist unsicher; ein freigegebener Text, den das Spiel noch benutzt,
+-- fuehrt zu zufaelligen Abstuerzen (Bruder 08.12., "reading 0x100000008"). Behaltene Texte werden nie freigegeben.
+local textKeep = {}
+local function keepText(s)
+    local t = textKeep[s]
+    if not t then t = FText(s); textKeep[s] = t end
+    return t
+end
 ---------------------------------------------------------------- Netz
 local function localPC()
     -- FindFirstOf statt FindAllOf: bricht beim ersten Treffer ab (Client hat nur einen eigenen Controller)
@@ -122,7 +131,7 @@ local function sendText(text)
     if not okP or not valid(proxy) then return false end
     local color = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
     local icon = { RowName = FName("None"), DataTableName = FName("None") }
-    local ok, err = pcall(function() proxy:Proxy_UpdateSignText(FText(text), color, nil, icon) end)
+    local ok, err = pcall(function() proxy:Proxy_UpdateSignText(keepText(text), color, nil, icon) end)
     if not ok then log("Senden fehlgeschlagen: " .. tostring(err)) end
     return ok
 end
@@ -131,7 +140,7 @@ end
 local function setTextBlock(tb, s)
     if not valid(tb) then return end
     pcall(function()
-        if tb:GetText():ToString() ~= s then tb:SetText(FText(s)) end
+        if tb:GetText():ToString() ~= s then tb:SetText(keepText(s)) end
     end)
 end
 
@@ -195,7 +204,7 @@ local function getBox(title, create)
     boxCounter = boxCounter + 1
     tb = StaticConstructObject(cls, tree, FName(BOX_PREFIX .. boxCounter))
     if not valid(tb) then dbg("Textfeld nicht erzeugt"); return nil end
-    pcall(function() tb:SetHintText(FText(CONFIG.HintText)) end)
+    pcall(function() tb:SetHintText(keepText(CONFIG.HintText)) end)
     pcall(function() tb:SetVisibility(VIS_COLLAPSED) end)
     pcall(function() tb.MinimumDesiredWidth = CONFIG.FieldWidth end)
     local okF, errF = pcall(function() tb.WidgetStyle.Font.Size = CONFIG.FontSize end)   -- nur ein Feld setzen
@@ -242,7 +251,6 @@ local function scanWindows()
             if not diagSeen[ta] then diagSeen[ta] = true; dbg("Kistenfenster: " .. className(a)) end
             local n = nameAt(p)
             if n and not (edit and edit.title == ta) then
-                pcall(function() t.Text = FText(n) end)
                 setTextBlock(t.TitleText, n)
                 if os.clock() > focusUntil then scanUntil = 0 end   -- Titel gesetzt: nicht weiter suchen
             end
@@ -252,7 +260,7 @@ local function scanWindows()
                 if tb then
                     -- guard: noch gehaltenes F tippt per Tastenwiederholung "ffff" ins Feld -> wegfiltern
                     edit = { title = ta, pos = p, orig = n or "", guard = true, since = os.clock(), lastF = os.clock() }
-                    pcall(function() tb:SetText(FText(edit.orig)) end)
+                    pcall(function() tb:SetText(keepText(edit.orig)) end)
                     pcall(function() tb:SetKeyboardFocus() end)
                     dbg("Umbenennen gestartet")
                 end
@@ -474,7 +482,7 @@ local function guardTick()
             local s = nil
             pcall(function() s = tb:GetText():ToString() end)
             if s and s ~= edit.orig and (s:match("^[fF]+$") or s:match("^" .. escPattern(edit.orig) .. "[fF]+$")) then
-                pcall(function() tb:SetText(FText(edit.orig)) end)
+                pcall(function() tb:SetText(keepText(edit.orig)) end)
                 edit.lastF = now
             end
             return
@@ -592,7 +600,7 @@ RegisterHook("/Script/UMG.TextBlock:SetText",
         checkLoops()
         local tb, n = titleTarget(Context)
         if not n or injectMode == "nach" or not CONFIG.InjectParam then return end
-        local ok = pcall(function() InText:set(FText(n)) end)
+        local ok = pcall(function() InText:set(keepText(n)) end)
         if not ok then injectMode = "nach"; dbg("Text tauschen vor dem Schreiben geht nicht, setze danach") end
     end,
     function(Context)           -- nachher: pruefen, notfalls selbst setzen
@@ -606,7 +614,7 @@ RegisterHook("/Script/UMG.TextBlock:SetText",
         end
         if injectMode ~= "nach" then injectMode = "nach"; dbg("Tausch vor dem Schreiben wirkt nicht, setze danach") end
         inSet = true
-        pcall(function() tb:SetText(FText(n)) end)
+        pcall(function() tb:SetText(keepText(n)) end)
         inSet = false
     end)
 -- F an einer benannten Kiste: Kistenfenster kurz suchen, um den Titel zu setzen (UE4SS-Tastenbelegung blockiert F nicht)
