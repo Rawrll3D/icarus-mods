@@ -344,7 +344,8 @@ end)
 -- Beim Herstellauftrag einer Station haengt der Server selbst die Kisten im Umkreis der Station an die
 -- Inventarliste an, aus der das Spiel das Material nimmt. Die Client-Mod BarsikCraft sorgt nur dafuer,
 -- dass die Rezeptanzeige das Material in den Kisten mitzaehlt. Abfangpunkt einmalig, nie abgemeldet.
-local function chestInventoriesNear(loc)
+-- loc2 (optional): zweiter Mittelpunkt, z. B. Spieler an einer Station (die Anzeige im Client misst vom Spieler aus)
+local function chestInventoriesNear(loc, loc2)
     local list = {}
     local r2 = CONFIG.DepositRadius * CONFIG.DepositRadius
     local found = {}
@@ -355,14 +356,22 @@ local function chestInventoriesNear(loc)
                 local q = a:K2_GetActorLocation()
                 local dx, dy, dz = q.X - loc.X, q.Y - loc.Y, q.Z - loc.Z
                 local d2 = dx * dx + dy * dy + dz * dz
+                if loc2 then
+                    local ex, ey, ez = q.X - loc2.X, q.Y - loc2.Y, q.Z - loc2.Z
+                    d2 = math.min(d2, ex * ex + ey * ey + ez * ez)
+                end
                 if d2 <= r2 then table.insert(found, { a = a, d2 = d2 }) end
             end
         end
     end
     table.sort(found, function(x, y) return x.d2 < y.d2 end)
+    local dbg = {}
     for _, fnd in ipairs(found) do
-        for _, inv in ipairs(containerInventories(fnd.a)) do table.insert(list, inv) end
+        local invs = containerInventories(fnd.a)
+        for _, inv in ipairs(invs) do table.insert(list, inv) end
+        if CONFIG.Debug then dbg[#dbg + 1] = string.format("%s %.1fm(%d)", className(fnd.a):gsub("^BP_", ""):gsub("_C$", ""), math.sqrt(fnd.d2) / 100, #invs) end
     end
+    if CONFIG.Debug then log(string.format("  Kisten im Umkreis von (%.0f %.0f %.0f): %s", loc.X, loc.Y, loc.Z, table.concat(dbg, ", "))) end
     return list
 end
 
@@ -373,6 +382,17 @@ end
 -- ohne Talent-Rabatt -> eher etwas zu viel, der Rest bleibt im Rucksack).
 local okR, RECIPES = pcall(require, "recipe_data")
 if not okR then log("FEHLER recipe_data: " .. tostring(RECIPES)); RECIPES = {} end
+-- Zeilennamen vergleicht das Spiel ohne Gross-/Kleinschreibung (Knochen liegen z. B. als "bone" in der Kiste,
+-- das Rezept verlangt "Bone", 09.12.) -> alles klein vergleichen
+do
+    local low = {}
+    for name, inputs in pairs(RECIPES) do
+        local l = {}
+        for i, inp in ipairs(inputs) do l[i] = { inp[1]:lower(), inp[2] } end
+        low[name:lower()] = l
+    end
+    RECIPES = low
+end
 local STACKENUM = nil
 local function stackEnumValue()
     if STACKENUM ~= nil then return STACKENUM end
@@ -393,8 +413,8 @@ local function slotList(inv)
     local se = stackEnumValue()
     inv.Slots.Slots:ForEach(function(_, e)
         local slot = e:get()
-        local row = slot.ItemData.ItemStaticData.RowName:ToString()
-        if row ~= "None" and row ~= "" then
+        local row = slot.ItemData.ItemStaticData.RowName:ToString():lower()
+        if row ~= "none" and row ~= "" then
             local n = 1
             if se then
                 slot.ItemData.ItemDynamicData:ForEach(function(_, d)
@@ -406,6 +426,32 @@ local function slotList(inv)
         end
     end)
     return list
+end
+
+-- Nur Debug: Inhalt aller Behaelter bis 30 m ausgeben (Klasse, Entfernung, Inhalt; markiert gesuchte Zeilen)
+local function dumpChests(loc, rows)
+    for _, a in ipairs(FindAllOf("BP_DeployableContainerBase_C") or {}) do
+        if a:IsValid() then
+            local q = a:K2_GetActorLocation()
+            local dx, dy, dz = q.X - loc.X, q.Y - loc.Y, q.Z - loc.Z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz) / 100
+            if d <= 30 then
+                local cn = className(a)
+                local inUse = matchAny(cn, CONFIG.ContainerClasses) and not matchAny(cn, CONFIG.ContainerExclude)
+                local parts = {}
+                for _, inv in ipairs(containerInventories(a)) do
+                    local okS, sl = pcall(slotList, inv)
+                    if not okS then parts[#parts + 1] = "FEHLER " .. tostring(sl)
+                    else
+                        local sum = {}
+                        for _, s in ipairs(sl) do sum[s.row] = (sum[s.row] or 0) + s.n end
+                        for r, n in pairs(sum) do parts[#parts + 1] = (rows[r] and "**" or "") .. r .. " " .. n end
+                    end
+                end
+                log(string.format("    [%s %.1fm %s @%.0f %.0f %.0f] %s", cn, d, inUse and "genutzt" or "NICHT genutzt", q.X, q.Y, q.Z, table.concat(parts, ", ")))
+            end
+        end
+    end
 end
 
 -- erster leerer Platz (nil = voll)
@@ -429,7 +475,7 @@ local function countRow(inv, row)
 end
 
 local function pullForCharacterRecipe(character, recipeRow, count, playerInvs)
-    local inputs = RECIPES[recipeRow]
+    local inputs = RECIPES[recipeRow:lower()]
     if not inputs then
         if CONFIG.Debug then log("Inventar-Herstellen " .. recipeRow .. ": keine Zutatenliste") end
         return
@@ -457,6 +503,11 @@ local function pullForCharacterRecipe(character, recipeRow, count, playerInvs)
     for _, inp in ipairs(inputs) do
         local short = inp[2] * count - (have[inp[1]] or 0)
         if short > 0 then need[inp[1]] = (need[inp[1]] or 0) + short; any = true end
+    end
+    if CONFIG.Debug then
+        local parts = {}
+        for _, inp in ipairs(inputs) do parts[#parts + 1] = string.format("%s %d (hat %d)", inp[1], inp[2] * count, have[inp[1]] or 0) end
+        log("  Bedarf: " .. table.concat(parts, ", "))
     end
     if not any then return end
     local moved = {}
@@ -495,6 +546,11 @@ local function pullForCharacterRecipe(character, recipeRow, count, playerInvs)
         local miss = {}
         for r, v in pairs(need) do if v > 0 then miss[#miss + 1] = r .. " " .. v end end
         log(string.format("Inventar-Herstellen %s x%d: geholt %s%s", recipeRow, count, (#parts > 0 and table.concat(parts, ", ") or "nichts"), (#miss > 0 and (", fehlt " .. table.concat(miss, ", ")) or "")))
+        if #miss > 0 then
+            local rows = {}
+            for _, inp in ipairs(inputs) do rows[inp[1]] = true end
+            dumpChests(character:K2_GetActorLocation(), rows)
+        end
     end
 end
 
@@ -537,14 +593,23 @@ RegisterHook("/Script/Icarus.ProcessingComponent:OnServer_AddProcessingRecipe", 
         local n = #arr
         for i = 1, n do local e = arr[i]; if e and e:IsValid() then have[e:GetAddress()] = true end end
         local added = 0
-        for _, inv in ipairs(chestInventoriesNear(owner:K2_GetActorLocation())) do
+        local ploc = nil
+        pcall(function() local pl = Player:get(); if pl and pl:IsValid() then ploc = pl:K2_GetActorLocation() end end)
+        for _, inv in ipairs(chestInventoriesNear(owner:K2_GetActorLocation(), ploc)) do
             if inv:IsValid() and not have[inv:GetAddress()] then
                 arr[#arr + 1] = inv
                 have[inv:GetAddress()] = true
                 added = added + 1
             end
         end
-        if CONFIG.Debug then log(string.format("Herstellauftrag an %s: %d Inventare + %d Kisten -> %d", className(owner), n, added, #arr)) end
+        if CONFIG.Debug then
+            log(string.format("Herstellauftrag an %s: %d Inventare + %d Kisten -> %d", className(owner), n, added, #arr))
+            local rn = "?"
+            pcall(function() rn = Recipe:get().RowName:ToString() end)
+            local rows = {}
+            for _, inp in ipairs(RECIPES[rn:lower()] or {}) do rows[inp[1]] = true end
+            dumpChests(owner:K2_GetActorLocation(), rows)
+        end
     end)
     if not ok then log("FEHLER Herstellauftrag: " .. tostring(err)) end
 end, function()
