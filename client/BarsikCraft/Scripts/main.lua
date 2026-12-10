@@ -8,7 +8,8 @@ local CONFIG = {
     Radius = 1500.0,           -- cm (15 m)
     RescanMs = 2000,           -- Kistenliste hoechstens alle 2 s neu aufbauen
     MaxContainers = 48,
-    ContainerClasses = { "Crate", "Cupboard", "Ice", "Box", "Chest", "Locker", "Fridge", "Cabinet", "Storage" },
+    ContainerClasses = { "Crate", "Cupboard", "Ice", "Box", "Chest", "Locker", "Fridge", "Cabinet", "Storage",
+                         "Refrigerator", "Deep_Freeze" },  -- Kuehlschrank, Homestead-Kuehlschrank, Gefriertruhe
     ContainerExclude = { "Overflow", "Drop", "Trough", "ArmourStand", "Gravestone", "Rack" },
     Debug = false,
 }

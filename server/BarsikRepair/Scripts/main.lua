@@ -16,7 +16,8 @@ local CONFIG = {
     -- jeweils nur in Kisten, in denen derselbe Gegenstand schon liegt (Spielfunktion "TransferLike")
     DepositBenches = { "BP_Repair_Bench_C" },
     DepositRadius = 1500.0,                       -- cm (15 m)
-    ContainerClasses = { "Crate", "Cupboard", "Ice", "Box", "Chest", "Locker", "Fridge", "Cabinet", "Storage" },
+    ContainerClasses = { "Crate", "Cupboard", "Ice", "Box", "Chest", "Locker", "Fridge", "Cabinet", "Storage",
+                         "Refrigerator", "Deep_Freeze" },  -- Kuehlschrank, Homestead-Kuehlschrank, Gefriertruhe
     ContainerExclude = { "Overflow", "Drop", "Trough", "ArmourStand", "Gravestone", "Rack" },
     BackpackNames = { "Backpack" },               -- Teil des Inventarnamens; nie Hotbar/Ausruestung
     -- true = beim Herstellen im Inventar fehlende Zutaten vorher aus Kisten im Umkreis in den Rucksack holen
