@@ -25,6 +25,7 @@ local CONFIG = {
     Debug = false,
 }
 
+local OELFASS = nil  -- Oelfass-Kreislauf (oelfass.lua), wird am Ende geladen
 local MAXDUR = require("repair_data")
 -- Veraenderung (z. B. Durability_3 = "Dauerhaft III") -> Bonus max. Haltbarkeit in % (aus D_Alterations)
 local okAlt, ALTBONUS = pcall(require, "alteration_data")
@@ -327,6 +328,10 @@ RegisterHook("/Script/Icarus.IcarusPlayerCharacter:Server_OnInteract", function(
             if not dep or not dep:IsValid() then
                 return
             end
+            if OELFASS and OELFASS.onOpen then
+                local okO, errO = pcall(function() OELFASS.onOpen(dep, character:GetController()) end)
+                if not okO then log("FEHLER Oelfass: " .. tostring(errO)) end
+            end
             local ok, cn = isRepairBench(dep)
             if CONFIG.Debug then log("Interaktion mit " .. cn .. (ok and " -> reparieren" or "")) end
             if ok then
@@ -577,6 +582,15 @@ RegisterHook("/Script/Icarus.ProcessingComponent:OnServer_AddProcessingRecipe", 
             pullForCharacterRecipe(owner, rn, Count:get(), invs)
             return
         end
+        -- Polymerisator: Oelfaesser aus Raffinerien/Kisten im Umkreis holen, bevor das Spiel den Bedarf prueft
+        if OELFASS and OELFASS.onQueue then
+            local okO2, errO2 = pcall(function()
+                local pc = nil
+                pcall(function() local pl = Player:get(); if pl and pl:IsValid() then pc = pl:GetController() end end)
+                OELFASS.onQueue(owner, Recipe:get().RowName:ToString(), Count:get(), pc)
+            end)
+            if not okO2 then log("FEHLER Oelfass: " .. tostring(errO2)) end
+        end
         local arr = AdditionalInventories:get()
         if CONFIG.Debug then
             local parts = {}
@@ -623,3 +637,11 @@ log("geladen (" .. (CONFIG.AllBenches and "Reparaturbank + alle Werkbaenke" or "
 -- Kistennamen (eigene Datei, Fehler dort duerfen den Rest nicht stoeren)
 local okN, errN = pcall(require, "kistennamen")
 if not okN then log("FEHLER Kistennamen: " .. tostring(errN)) end
+
+-- Oelfass-Kreislauf Raffinerie <-> Polymerisator (eigene Datei)
+local okO, OEL = pcall(require, "oelfass")
+if not okO then log("FEHLER Oelfass: " .. tostring(OEL))
+else
+    if type(OEL) == "table" and OEL.CONFIG then OEL.CONFIG.Debug = CONFIG.Debug; OELFASS = OEL end
+    log("Oelfass-Kreislauf geladen")
+end

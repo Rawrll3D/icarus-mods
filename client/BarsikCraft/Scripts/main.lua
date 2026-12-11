@@ -11,6 +11,7 @@ local CONFIG = {
     ContainerClasses = { "Crate", "Cupboard", "Ice", "Box", "Chest", "Locker", "Fridge", "Cabinet", "Storage",
                          "Refrigerator", "Deep_Freeze" },  -- Kuehlschrank, Homestead-Kuehlschrank, Gefriertruhe
     ContainerExclude = { "Overflow", "Drop", "Trough", "ArmourStand", "Gravestone", "Rack" },
+    ExtraClasses = { "BP_Crude_Oil_Refiner_C", "BP_Natural_Oil_Refiner_C" },  -- Raffinerien (Oelfaesser)
     Debug = false,
 }
 
@@ -61,6 +62,18 @@ local function rebuild()
         if a:IsValid() then
             local cn = className(a)
             if matchAny(cn, CONFIG.ContainerClasses) and not matchAny(cn, CONFIG.ContainerExclude) then
+                local q = a:K2_GetActorLocation()
+                local dx, dy, dz = q.X - p.X, q.Y - p.Y, q.Z - p.Z
+                local d2 = dx * dx + dy * dy + dz * dz
+                if d2 <= r2 then table.insert(found, { a = a, d2 = d2 }) end
+            end
+        end
+    end
+    -- Raffinerien (Oelfaesser): damit die Rezeptanzeige z. B. am Polymerisator das Oel im Umkreis mitzaehlt;
+    -- das Fass selbst verschiebt der Server bei der Rezeptwahl (BarsikRepair/oelfass.lua)
+    for _, cls in ipairs(CONFIG.ExtraClasses) do
+        for _, a in ipairs(FindAllOf(cls) or {}) do
+            if a:IsValid() then
                 local q = a:K2_GetActorLocation()
                 local dx, dy, dz = q.X - p.X, q.Y - p.Y, q.Z - p.Z
                 local d2 = dx * dx + dy * dy + dz * dz
