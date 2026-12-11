@@ -5,7 +5,8 @@
 --    die Client-Mod BarsikCraft die Raffinerien wie Kisten an die Pruefung an.
 -- 2. Notloesung (PullOnOpen, nur falls die Anzeige das Oel im Umkreis nicht lesen kann): beim Benutzen (F) der Station
 --    ein Fass mit mehr als 250 holen, wenn in der Station keins ist.
--- 3. Faesser unter 250 (reicht fuer kein Rezept) gehen beim Oeffnen der Station und bei der Rezeptwahl zurueck in
+-- 3. Faesser unter 250 (reicht fuer kein Rezept) gehen beim Oeffnen der Station, bei der Rezeptwahl und bei jeder
+--    anderen Interaktion eines Spielers in der Naehe (Kiste, Tuer, Werkbank ...) zurueck in
 --    eine Raffinerie im Umkreis; hat keine Platz, bleiben sie in der Station.
 -- KEIN LoopAsync/ExecuteWithDelay-Takt hier: ein 5-s-Takt (eigener Thread im selben Lua-Zustand) hat am 11.12. 20:12
 -- den Server_OnInteract-Abfangpunkt zerstoert ("Ref was not function", Reparieren/Einsortieren tot bis Neustart).
@@ -16,6 +17,7 @@ local CONFIG = {
     Enabled = true,
     PullOnOpen = false,          -- Notloesung 2 (siehe oben)
     Radius = 1500.0,             -- cm (15 m) um die Station
+    AnyInteractSeconds = 3,      -- leere Faesser bei beliebiger Interaktion hoechstens alle 3 s pruefen
     Consumers = { "BP_Polymerizer_C" },
     Producers = { "BP_Crude_Oil_Refiner_C", "BP_Natural_Oil_Refiner_C" },
     BarrelRow = "oil_barrel",    -- D_ItemsStatic-Zeile, klein geschrieben
@@ -218,4 +220,23 @@ local function onOpen(station, pc)
     if CONFIG.PullOnOpen and stationOil(station) == 0 then pullOne(pc, station, MIN_NEED + 1, "Oeffnen") end
 end
 
-return { CONFIG = CONFIG, onQueue = onQueue, onOpen = onOpen }
+-- Aufruf aus main.lua bei JEDER Interaktion eines Spielers (Spiel-Thread): leere Faesser in Polymerisatoren im
+-- Umkreis des Spielers zurueckbringen. Gedrosselt, weil FindAllOf alle Objekte durchsucht.
+local lastAny = -1e9
+local function onAnyInteract(character, pc)
+    if not CONFIG.Enabled then return end
+    local now = os.clock()
+    if now - lastAny < CONFIG.AnyInteractSeconds then return end
+    lastAny = now
+    if not pc or not pc:IsValid() then pc = anyController() end
+    if not pc then return end
+    local loc = character:K2_GetActorLocation()
+    local r = CONFIG.Radius * 2
+    for _, cls in ipairs(CONFIG.Consumers) do
+        for _, a in ipairs(FindAllOf(cls) or {}) do
+            if a:IsValid() and dist2(a:K2_GetActorLocation(), loc) <= r * r then returnEmpties(pc, a) end
+        end
+    end
+end
+
+return { CONFIG = CONFIG, onQueue = onQueue, onOpen = onOpen, onAnyInteract = onAnyInteract }

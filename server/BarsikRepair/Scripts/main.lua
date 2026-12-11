@@ -324,6 +324,12 @@ RegisterHook("/Script/Icarus.IcarusPlayerCharacter:Server_OnInteract", function(
     ExecuteWithDelay(CONFIG.DelayMs, function()
         ExecuteInGameThread(function()
             if not character or not character:IsValid() then return end
+            if OELFASS and OELFASS.onAnyInteract then
+                -- leere Oelfaesser in Polymerisatoren nahe dem Spieler zurueckbringen (bei JEDER Interaktion,
+                -- statt eines eigenen Takts: der hat am 11.12. diesen Abfangpunkt zerstoert)
+                local okA, errA = pcall(function() OELFASS.onAnyInteract(character, character:GetController()) end)
+                if not okA then log("FEHLER Oelfass: " .. tostring(errA)) end
+            end
             local dep = character.CurrentlyInteractingWithDeployable
             if not dep or not dep:IsValid() then
                 return
