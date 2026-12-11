@@ -5,15 +5,16 @@
 --    die Client-Mod BarsikCraft die Raffinerien wie Kisten an die Pruefung an.
 -- 2. Notloesung (PullOnOpen, nur falls die Anzeige das Oel im Umkreis nicht lesen kann): beim Benutzen (F) der Station
 --    ein Fass mit mehr als 250 holen, wenn in der Station keins ist.
--- 3. Faesser unter 250 (reicht fuer kein Rezept) gehen zurueck in eine Raffinerie im Umkreis; hat keine Platz,
---    bleiben sie in der Station.
+-- 3. Faesser unter 250 (reicht fuer kein Rezept) gehen beim Oeffnen der Station und bei der Rezeptwahl zurueck in
+--    eine Raffinerie im Umkreis; hat keine Platz, bleiben sie in der Station.
+-- KEIN LoopAsync/ExecuteWithDelay-Takt hier: ein 5-s-Takt (eigener Thread im selben Lua-Zustand) hat am 11.12. 20:12
+-- den Server_OnInteract-Abfangpunkt zerstoert ("Ref was not function", Reparieren/Einsortieren tot bis Neustart).
 -- Verschoben wird nur mit IcarusController:OnServer_ShiftItem (einfache Parameter, bewaehrt bei Craft from Storage).
 -- Keine Spielobjekte ueber einen Aufruf hinaus merken (entladene Objekte = Absturz).
 
 local CONFIG = {
     Enabled = true,
     PullOnOpen = false,          -- Notloesung 2 (siehe oben)
-    ReturnIntervalMs = 5000,     -- Pruefabstand fuer das Zurueckbringen leerer Faesser
     Radius = 1500.0,             -- cm (15 m) um die Station
     Consumers = { "BP_Polymerizer_C" },
     Producers = { "BP_Crude_Oil_Refiner_C", "BP_Natural_Oil_Refiner_C" },
@@ -199,6 +200,7 @@ local function onQueue(station, recipeRow, count, pc)
     count = math.max(1, math.floor(tonumber(count) or 1))
     if not pc or not pc:IsValid() then pc = anyController() end
     if not pc then return end
+    returnEmpties(pc, station)
     local have = stationOil(station)
     local want = math.min(per * count, CONFIG.BarrelMax)
     dbg(string.format("Rezept %s x%d an %s: braucht %d Oel, Station hat %d", recipeRow, count, className(station), want, have))
@@ -216,39 +218,4 @@ local function onOpen(station, pc)
     if CONFIG.PullOnOpen and stationOil(station) == 0 then pullOne(pc, station, MIN_NEED + 1, "Oeffnen") end
 end
 
--- Zurueckbringen leerer Faesser (holt nie etwas in die Station)
-local function tick()
-    if not CONFIG.Enabled then return end
-    local pc = nil
-    for _, cls in ipairs(CONFIG.Consumers) do
-        for _, a in ipairs(FindAllOf(cls) or {}) do
-            if a:IsValid() then
-                local hasEmpty = false
-                for _, cinv in ipairs(inventoriesOf(a)) do
-                    for _, b in ipairs((scan(cinv))) do if b.units < MIN_NEED then hasEmpty = true end end
-                end
-                if hasEmpty then
-                    pc = pc or anyController()
-                    if not pc then return end
-                    local ok, err = pcall(returnEmpties, pc, a)
-                    if not ok then log("FEHLER: " .. tostring(err)) end
-                end
-            end
-        end
-    end
-end
-
-local busy = 0
-LoopAsync(CONFIG.ReturnIntervalMs, function()
-    -- Busy-Merker als Zeitstempel: UE4SS verwirft manchmal Auftraege
-    if os.time() - busy < 60 then return false end
-    busy = os.time()
-    ExecuteInGameThread(function()
-        local ok, err = pcall(tick)
-        if not ok then log("FEHLER: " .. tostring(err)) end
-        busy = 0
-    end)
-    return false
-end)
-
-return { CONFIG = CONFIG, onQueue = onQueue, onOpen = onOpen, tick = tick }
+return { CONFIG = CONFIG, onQueue = onQueue, onOpen = onOpen }
