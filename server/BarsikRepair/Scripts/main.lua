@@ -118,6 +118,41 @@ local function readDur(inv, loc, durEnum)
     return v
 end
 
+-- alle dynamischen Werte eines Platzes frisch lesen: { [PropertyType] = Value }
+local function readProps(inv, loc)
+    local t = {}
+    pcall(function()
+        inv.Slots.Slots:ForEach(function(_, elem)
+            local slot = elem:get()
+            if slot.Index == loc then
+                slot.ItemData.ItemDynamicData:ForEach(function(_, d)
+                    local dd = d:get()
+                    t[dd.PropertyType] = dd.Value
+                end)
+            end
+        end)
+    end)
+    return t
+end
+
+-- Gegenstand, der als Objekt in der Welt existiert (z. B. Kettensaege in der Hand): seine eigene Datenkopie
+-- an das Inventar angleichen, sonst schreibt er beim naechsten Benutzen die alten Werte zurueck (12.12.).
+local function syncLinked(item, durEnum, dur, props)
+    if not (item and item:IsValid()) then return end
+    if dur then
+        pcall(function()
+            item.TraitComponents:ForEach(function(_, c)
+                local comp = c:get()
+                if comp and comp:IsValid() and className(comp):find("Durable", 1, true) then comp:SetDurability(dur) end
+            end)
+        end)
+        pcall(function() item:OverwriteInventoryItemDynamicProperty(durEnum, dur) end)
+    end
+    for pt, v in pairs(props or {}) do
+        pcall(function() item:OverwriteInventoryItemDynamicProperty(pt, v) end)
+    end
+end
+
 -- repariert alle Plaetze eines Inventars, gibt Anzahl reparierter Gegenstaende zurueck
 local function repairInventory(inv, durEnum, linked, character, imc)
     if not inv or not inv:IsValid() then return 0 end
@@ -142,7 +177,14 @@ local function repairInventory(inv, durEnum, linked, character, imc)
             if dd.PropertyType == durEnum then cur = dd.Value end
         end)
         if cur ~= nil then
-            table.insert(todo, { loc = slot.Index, max = max, cur = cur, row = row, bonus = bonus })
+            -- uebrige Werte (z. B. Oel im Tank der Kettensaege) merken: die Reparatur des Spiels fuellt den Tank
+            -- auf, das soll sie nicht (12.12.)
+            local other = {}
+            item.ItemDynamicData:ForEach(function(_, d)
+                local dd = d:get()
+                if dd.PropertyType ~= durEnum then other[dd.PropertyType] = dd.Value end
+            end)
+            table.insert(todo, { loc = slot.Index, max = max, cur = cur, row = row, bonus = bonus, other = other })
         end
     end)
     local invKey = tostring(inv:GetAddress())
@@ -160,9 +202,25 @@ local function repairInventory(inv, durEnum, linked, character, imc)
             vanillaOk = okV and res == true
         end
         if vanillaOk then
-            -- Spiel-Reparatur kennt evtl. Boni wie "Dauerhaft III" nicht -> danach pruefen, ob das echte Maximum erreicht ist
+            -- Werte ausser der Haltbarkeit, die die Spiel-Reparatur veraendert hat, zuruecksetzen
+            local after = readProps(inv, t.loc)
+            local restored = {}
+            for pt, old in pairs(t.other) do
+                if after[pt] ~= nil and after[pt] ~= old then
+                    local okR = pcall(function() inv:SetItemDynamicProperty(t.loc, pt, old) end)
+                    restored[pt] = old
+                    log(string.format("  %s: Wert %s von der Reparatur %s -> %s veraendert, zurueckgesetzt (%s)",
+                        t.row, tostring(pt), tostring(old), tostring(after[pt]), okR and "ok" or "FEHLER"))
+                end
+            end
             local now = readDur(inv, t.loc, durEnum)
             if now then t.cur = now end
+            -- Objekt in der Hand angleichen (Haltbarkeit neu, uebrige Werte wie vorher)
+            local li = linked[invKey .. ":" .. tostring(t.loc)]
+            if li then
+                syncLinked(li, durEnum, now, restored)
+                if CONFIG.Debug then log("    Objekt in Hand angeglichen: " .. t.row) end
+            end
             if not (t.max and t.bonus ~= 0 and t.cur < t.max) then
                 count = count + 1
                 goto weiter
