@@ -50,6 +50,33 @@ function Find-Icarus {
     return $null
 }
 
+# Ton-Fix: Icarus nutzt FMOD und setzt dessen Kanal-Grenze nicht (Standard vermutlich 64 hoerbare Toene). In einer
+# Basis mit vielen Maschinen ist die schnell voll -> die meisten Geraeusche fehlen. Wir heben sie in der
+# Benutzer-Engine.ini an (getestet 12.12. beim Betreiber). Eigener Abschnitt, andere Eintraege bleiben unberuehrt.
+$FMOD_ABSCHNITT = '[/Script/FMODStudio.FMODSettings]'
+$FMOD_WERTE = @('RealChannelCount=256', 'TotalChannelCount=1024')
+function Set-TonFix([switch]$Weg) {
+    $dir = Join-Path $env:LOCALAPPDATA 'Icarus\Saved\Config\WindowsNoEditor'
+    $ini = Join-Path $dir 'Engine.ini'
+    $zeilen = @()
+    if (Test-Path $ini) { $zeilen = @(Get-Content -LiteralPath $ini) }
+    elseif ($Weg) { return }
+    # unseren Abschnitt (falls vorhanden) herausnehmen
+    $neu = New-Object System.Collections.Generic.List[string]
+    $drin = $false
+    foreach ($z in $zeilen) {
+        if ($z.Trim() -match '^\[.*\]$') { $drin = ($z.Trim() -eq $FMOD_ABSCHNITT) }
+        if (-not $drin) { $neu.Add($z) }
+    }
+    while ($neu.Count -gt 0 -and $neu[$neu.Count - 1].Trim() -eq '') { $neu.RemoveAt($neu.Count - 1) }
+    if (-not $Weg) {
+        $neu.Add(''); $neu.Add($FMOD_ABSCHNITT); foreach ($w in $FMOD_WERTE) { $neu.Add($w) }
+    }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    if ((Test-Path $ini) -and -not (Test-Path "$ini.vor_tonfix")) { Copy-Item -LiteralPath $ini "$ini.vor_tonfix" }
+    [IO.File]::WriteAllLines($ini, [string[]]$neu, (New-Object Text.UTF8Encoding $false))
+}
+
 Zeile '================================================' Cyan
 if ($Entfernen) { Zeile '  Church of Barsik – Icarus-Mods ENTFERNEN' Cyan }
 else            { Zeile '  Church of Barsik – Icarus-Mods installieren' Cyan }
@@ -94,6 +121,7 @@ try {
         if (Test-Path $dll) { Remove-Item $dll -Force; Zeile 'entfernt: dwmapi.dll' }
         $ue = Join-Path $win64 'ue4ss'
         if (Test-Path $ue) { Remove-Item $ue -Recurse -Force; Zeile 'entfernt: Ordner ue4ss' }
+        try { Set-TonFix -Weg; Zeile 'entfernt: Ton-Fix aus Engine.ini' } catch { Zeile "Ton-Fix nicht entfernt: $($_.Exception.Message)" Yellow }
         Zeile ''
         Zeile 'Fertig. Icarus ist wieder ohne Mods (passt so aber nicht mehr zum Server "Church of Barsik").' Green
         Ende 0
@@ -123,7 +151,11 @@ try {
         Zeile '  alte Mod "IcarusCraftNet" (Taste N) abgeschaltet' Yellow
     }
 
-    # 6) Prüfen
+    # 6) Ton-Fix (fehlende Geraeusche in grossen Basen)
+    try { Set-TonFix; Zeile 'Ton-Fix eingetragen (mehr gleichzeitige Geräusche, Engine.ini)' }
+    catch { Zeile "  Hinweis: Ton-Fix nicht eingetragen ($($_.Exception.Message)) – Mods funktionieren trotzdem." Yellow }
+
+    # 7) Prüfen
     $fehler = 0
     foreach ($p in $PAKS) {
         $a = (Get-FileHash (Join-Path $hier "Paks_mods\$p")).Hash

@@ -32,6 +32,13 @@ Was die Mods machen
 - Mod "BarsikCraft" (Ordner dateien\Binaries_Win64):
     * Craften aus Kisten: Werkbänke und Stationen zählen Material aus Kisten im
       Umkreis von ca. 15 m mit und nehmen es beim Herstellen direkt aus den Kisten
+- Ton-Fix (macht INSTALLIEREN.bat automatisch): Wenn in einer großen Basis die meisten
+  Geräusche fehlen, ist die Grenze für gleichzeitige Töne voll. Der Installer trägt in
+  %LOCALAPPDATA%\Icarus\Saved\Config\WindowsNoEditor\Engine.ini ein:
+      [/Script/FMODStudio.FMODSettings]
+      RealChannelCount=256
+      TotalChannelCount=1024
+  (alte Datei als Engine.ini.vor_tonfix gesichert; DEINSTALLIEREN.bat nimmt es wieder raus)
 
 Ohne die drei .pak-Dateien passt dein Spiel nicht zum Server.
 Alle Dateien müssen genau so sein wie auf dem Server – nichts von Nexus o. Ä. dazulegen.
